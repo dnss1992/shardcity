@@ -1,0 +1,1012 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Shard City</title>
+<meta name="description" content="An explorable 3D city that models how Elasticsearch works inside, from a 14-node cluster to 1,000 nodes across three availability zones, stateful and Serverless. Trace requests, lose a zone, overshard, fan searches out to thousands of shards, fill disks and watch ILM move data down the tiers.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@600;800&family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE everyday learning: a working model you can poke and break, from 12 to 1,000 nodes
+   IDEA a planning-office scale model of a city at golden hour; districts are zones and tiers, road signs name them
+   PICTURE the 3D city fills the screen; skyline height is disk, roof colour is load, streams are traffic
+   COLOUR golden-hour sky over sand; heat ramp teal→red on roofs; semantic stream colours
+   TYPE Archivo for signage and titles, IBM Plex Sans for text, Plex Mono for numbers and settings
+   LAYOUT scene full-bleed; top bar; left rail; right inspector; log strip; phones get bottom sheets */
+:root{color-scheme:light;--ink:#1d1914;--mut:#655b51;--panel:rgba(255,251,244,.94);--line:rgba(45,33,20,.15);--sign:#123c3e;--acc:#0d6a6e;--g:#23995f;--y:#c98d00;--r:#d23b2a}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%;margin:0}
+body{background:linear-gradient(#5a76c0 0%,#9c9fcf 30%,#efb07c 62%,#f5d6a4 100%);color:var(--ink);font:14px/1.45 "IBM Plex Sans",system-ui,sans-serif;overflow:hidden}
+button,select,input{font:inherit;color:inherit}
+code{font:13px "IBM Plex Mono",ui-monospace,monospace;background:rgba(18,60,62,.08);padding:0 3px;border-radius:3px;overflow-wrap:anywhere}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+#app{position:fixed;inset:0}
+#stage{position:absolute;inset:0}
+#stage canvas{display:block;width:100%;height:100%;touch-action:none;cursor:grab}
+.pn{background:var(--panel);border:1px solid var(--line);border-radius:12px;box-shadow:0 6px 24px rgba(60,35,10,.16);backdrop-filter:blur(8px)}
+#boot{position:absolute;inset:0;display:grid;place-content:center;text-align:center;z-index:20;transition:opacity .6s}
+#boot h1{font:800 clamp(40px,7vw,72px)/1 Archivo,sans-serif;margin:0;color:#fff;letter-spacing:-.02em;text-shadow:0 2px 20px rgba(80,40,10,.35)}
+#boot p{color:#fff;font-size:17px;margin:12px 0 0;text-shadow:0 1px 8px rgba(80,40,10,.4)}
+#boot.off{opacity:0;pointer-events:none}
+</style>
+<div id="app">
+<div id="stage" aria-label="3D model of an Elasticsearch cluster as a city"></div>
+<div id="labels"></div>
+<div id="boot"><div><h1>Shard City</h1><p>Laying out the districts…</p></div></div>
+
+<style>
+#bar{position:absolute;top:10px;left:10px;right:10px;display:flex;align-items:center;gap:8px 14px;padding:7px 10px;flex-wrap:wrap;z-index:5}
+.brand{display:flex;flex-direction:column;line-height:1.1;margin-right:2px}
+.brand b{font:800 22px Archivo,sans-serif;letter-spacing:-.02em}
+.brand span{font-size:13px;color:var(--mut)}
+.seg{display:flex;border:1px solid var(--line);border-radius:9px;overflow:hidden;background:#fff}
+.seg button{border:0;background:none;padding:0 12px;min-height:38px;cursor:pointer;font-weight:600;white-space:nowrap}
+.seg button.on{background:var(--sign);color:#fff}
+.hud{display:flex;gap:6px 14px;flex-wrap:wrap;align-items:center;flex:1}
+.kv{display:flex;flex-direction:column;line-height:1.1}
+.kv small{font-size:13px;color:var(--mut);white-space:nowrap}
+.kv b{font:600 16px "IBM Plex Mono",monospace;white-space:nowrap}
+.health{display:flex;align-items:center;gap:7px;padding:5px 11px;border-radius:99px;background:#e3f3ea;font-weight:600;white-space:nowrap}
+.health i{width:11px;height:11px;border-radius:50%;background:var(--g)}
+.health[data-h=yellow]{background:#fbefc8}.health[data-h=yellow] i{background:#e2a800}
+.health[data-h=red]{background:#fbd9d3}.health[data-h=red] i{background:var(--r)}
+.health em{font-style:normal;font-size:13px;color:var(--mut);font-weight:500}
+.clock{display:flex;align-items:center;gap:4px}
+.clock b{font:600 15px "IBM Plex Mono",monospace;min-width:52px;text-align:center}
+.btn{border:1px solid var(--line);background:#fff;border-radius:8px;min-height:38px;padding:0 11px;cursor:pointer;font-weight:500;white-space:nowrap}
+.btn:hover{border-color:var(--acc)}.btn:focus-visible,.seg button:focus-visible,select:focus-visible,input:focus-visible,summary:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.btn.pri{background:var(--sign);color:#fff;border-color:var(--sign)}
+.btn.sm{min-height:32px;padding:0 9px;font-size:13px}
+.btn.warn{color:#a3271a;border-color:rgba(210,59,42,.4)}
+.btn:disabled{opacity:.45;cursor:default}
+.mob{display:none}
+</style>
+<header id="bar" class="pn">
+ <div class="brand"><b>Shard City</b><span>Elasticsearch, as a working city</span></div>
+ <div class="seg" role="group" aria-label="Architecture"><button id="mClassic" class="on" type="button">Stateful 9.5</button><button id="mStateless" type="button">Serverless</button></div>
+ <div class="hud">
+  <span class="health" id="health" data-h="green"><i></i><b>green</b><em></em></span>
+  <span class="kv"><small>nodes</small><b id="hN">0</b></span>
+  <span class="kv opt opt2"><small>shard copies</small><b id="hC">0</b></span>
+  <span class="kv"><small>docs/s acked</small><b id="hW">0</b></span>
+  <span class="kv opt opt2"><small>searches/s</small><b id="hS">0</b></span>
+  <span class="kv opt"><small>p99 search</small><b id="hL">–</b></span>
+  <span class="kv"><small>429s/s</small><b id="hR">0</b></span>
+  <span class="kv opt"><small>recovering</small><b id="hRec">0</b></span>
+  <span class="kv opt"><small>master queue</small><b id="hQ">0</b></span>
+ </div>
+ <div class="clock"><button class="btn sm" id="bPause" type="button">Pause</button><button class="btn sm" id="bSlow" type="button" aria-label="Slower">−</button><b id="hSp">1×</b><button class="btn sm" id="bFast" type="button" aria-label="Faster">+</button><b id="hT">00:00</b></div>
+ <button class="btn mob" id="bRail" type="button">Controls</button>
+ <button class="btn" id="bHelp" type="button" aria-label="Keys and legend">Keys</button>
+</header>
+
+<style>
+#rail{position:absolute;top:84px;left:10px;bottom:120px;width:310px;overflow:auto;padding:12px;z-index:4}
+#rail h2{font:800 17px Archivo,sans-serif;margin:4px 0 8px;letter-spacing:-.01em}
+#rail section{padding-bottom:12px;margin-bottom:12px;border-bottom:1px solid var(--line)}
+#rail section:last-child{border:0;margin:0}
+.row{display:flex;flex-wrap:wrap;gap:6px}
+.card{border:1px solid var(--line);border-radius:10px;padding:9px 10px;margin-bottom:8px;background:#fff}
+.card h3{font:600 15px "IBM Plex Sans",sans-serif;margin:0 0 3px}
+.card p{margin:0 0 8px;color:var(--mut);font-size:13px}
+.live{margin-top:8px;font-size:13px;display:grid;gap:3px}
+.live b{font-weight:600}
+.bars{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:3px 7px;align-items:center}
+.bars i{display:block;height:9px;border-radius:5px;background:#e8e1d6;position:relative;overflow:hidden}
+.bars i b{position:absolute;inset:0 auto 0 0;border-radius:5px;background:var(--acc)}
+.bars span{font:12.5px "IBM Plex Mono",monospace;white-space:nowrap}
+.knob{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 8px;align-items:center;margin-bottom:9px}
+.knob label{font-size:13px;color:var(--mut)}
+.knob output{font:500 13px "IBM Plex Mono",monospace}
+.knob input[type=range]{grid-column:1/-1;width:100%;accent-color:var(--sign);height:28px}
+.knob select{grid-column:1/-1;min-height:38px;border:1px solid var(--line);border-radius:8px;background:#fff;padding:0 8px;font-size:15px}
+.sum{font:13px/1.5 "IBM Plex Mono",monospace;color:var(--mut);margin:-2px 0 8px}
+details summary{cursor:pointer;font-weight:600;font-size:14px;min-height:32px;display:flex;align-items:center}
+.grid2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 10px;margin:6px 0 10px}
+.grid2 label{display:grid;gap:2px;font-size:13px;color:var(--mut)}
+.grid2 input,.grid2 select{min-height:36px;border:1px solid var(--line);border-radius:8px;background:#fff;padding:0 8px;font-size:16px;width:100%}
+.legend{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px 8px;font-size:13px}
+.legend span{display:flex;align-items:center;gap:6px}
+.legend i{width:11px;height:11px;border-radius:50%;flex:none;box-shadow:0 0 0 1px rgba(0,0,0,.12)}
+.ramp{height:10px;border-radius:5px;background:linear-gradient(90deg,#2bb39a,#a7d36a,#f2c94c,#f2994a,#e04848);margin:4px 0 2px}
+.rampl{display:flex;justify-content:space-between;font-size:13px;color:var(--mut)}
+</style>
+<aside id="rail" class="pn" aria-label="Controls">
+ <section><h2>Explore</h2><div class="row"><button class="btn pri" id="bTour" type="button">Start the tour</button><button class="btn" id="bQuery" type="button">Trace a search</button><button class="btn" id="bIndex" type="button">Trace an index op</button><button class="btn" id="bReset" type="button">Reset</button></div></section>
+ <section><h2>City size</h2>
+  <div class="knob"><label for="kPreset">Preset</label><select id="kPreset"></select></div>
+  <div class="sum" id="topoSum"></div>
+  <details id="custom"><summary>Custom topology</summary><div class="grid2" id="topoForm"></div><button class="btn pri" id="bApply" type="button">Build this city</button></details>
+ </section>
+ <section><h2>Break things</h2><div id="scen"></div></section>
+ <section><h2>Load</h2>
+  <div class="knob"><label for="kIn">Ingest</label><output id="oIn"></output><input id="kIn" type="range" min="0.25" max="3" step="0.25" value="1"></div>
+  <div class="knob"><label for="kQs">Searches</label><output id="oQs"></output><input id="kQs" type="range" min="0" max="3" step="0.25" value="1"></div>
+  <div class="knob"><label for="kRange">Query time range on logs-*</label><select id="kRange"><option value="recent">last 24 hours</option><option value="month">last 30 days</option><option value="all">all time, frozen included</option></select></div>
+  <div class="knob"><label for="kPage">Paging</label><select id="kPage"><option value="1">page 1 (from 0)</option><option value="500">page 500 (from 4,990)</option><option value="1001">page 1,001 (from 10,000)</option><option value="sa">PIT + search_after</option></select></div>
+  <div class="knob"><label for="kRoute">Routing</label><select id="kRoute"><option value="id">by _id (even)</option><option value="tenant">by tenant (skewed, first stream)</option></select></div>
+  <div class="knob"><label for="kRef">index.refresh_interval</label><select id="kRef"><option value="1">1s (default)</option><option value="5">5s</option><option value="30">30s</option><option value="-1">-1 (off)</option></select></div>
+ </section>
+ <section><h2>View</h2>
+  <div class="knob"><label for="kHeat">Roof colour shows</label><select id="kHeat"><option value="load">load (write + search)</option><option value="disk">disk used</option><option value="shards">shard copies</option><option value="heap">heap</option><option value="rec">recoveries</option></select></div>
+  <div class="ramp"></div><div class="rampl"><span>low</span><span>high</span></div>
+  <p class="sum" style="margin-top:6px">Building height is disk used (search tier: cache used). Zoom in on a district to see each node’s shard copies.</p>
+ </section>
+ <section><h2>Traffic</h2><div class="legend" id="legend"></div></section>
+</aside>
+
+<style>
+#insp{position:absolute;top:84px;right:10px;width:350px;max-height:calc(100% - 214px);overflow:auto;padding:14px 14px 12px;z-index:4}
+#insp[hidden]{display:none}
+#insp .x{position:absolute;top:8px;right:8px}
+#insp h2{font:800 22px/1.1 Archivo,sans-serif;margin:0 40px 2px 0;letter-spacing:-.01em;overflow-wrap:anywhere}
+#insp .sub{color:var(--mut);font-size:13px;margin:0 0 10px}
+#insp p{margin:0 0 10px;font-size:14.5px}
+#insp h4{font:600 13px "IBM Plex Sans",sans-serif;color:var(--mut);margin:12px 0 5px}
+.tbl{width:100%;border-collapse:collapse;font-size:13px}
+.tbl td{padding:4px 0;border-top:1px solid var(--line);vertical-align:top}
+.tbl td:last-child{text-align:right;font-family:"IBM Plex Mono",monospace;padding-left:10px}
+.tbl.set tr{display:block;border-top:1px solid var(--line);padding:5px 0}
+.tbl.set td{display:block;border:0;padding:0;text-align:left}
+.tbl.set td:first-child{font-family:"IBM Plex Mono",monospace;overflow-wrap:anywhere}
+.tbl.set td:last-child{font-family:"IBM Plex Sans",sans-serif;color:var(--mut);text-align:left;padding:0}
+.note{font-size:13px;color:var(--mut);border-left:3px solid #e0c48e;padding:4px 0 4px 9px;margin-top:10px}
+ol.steps{margin:6px 0 0;padding-left:22px;font-size:14px}
+ol.steps li{margin-bottom:7px}
+ol.steps li::marker{font:600 13px "IBM Plex Mono",monospace;color:var(--acc)}
+.tag{display:inline-block;font-size:13px;padding:1px 8px;border-radius:99px;background:#e3f3ea;color:#16683f;font-weight:600}
+.tag.run{background:#fbefc8;color:#7a5600}
+.luc{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:4px 8px;align-items:center;font-size:13px}
+.luc i{display:block;height:10px;border-radius:5px;background:#eee6da;position:relative;overflow:hidden}
+.luc i b{position:absolute;inset:0 auto 0 0}
+.segs{display:flex;align-items:flex-end;gap:2px;height:56px;padding:4px 0;border-bottom:1px solid var(--line)}
+.segs i{flex:1 1 0;max-width:14px;background:#21d4ea;border-radius:2px 2px 0 0;min-height:3px}
+.segs i.m{background:#e04cff}
+</style>
+<aside id="insp" class="pn" hidden aria-live="polite"><button class="btn sm x" id="bClose" type="button" aria-label="Close">Close</button><div id="ib"></div></aside>
+
+<style>
+#log{position:absolute;left:330px;right:10px;bottom:10px;height:100px;overflow:auto;padding:7px 12px;font:13px/1.5 "IBM Plex Mono",monospace;z-index:3}
+#log div{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#log time{color:var(--mut);margin-right:8px}
+#log .bad{color:#b22c1c}#log .warn{color:#8a5b00}#log .good{color:#17723f}#log .master{color:#6a3fc4}
+#tour{position:absolute;left:50%;bottom:122px;transform:translateX(-50%);width:min(560px,calc(100% - 680px));min-width:300px;padding:14px 16px;z-index:6}
+#tour[hidden],#help[hidden]{display:none}
+#tour h3{font:800 21px/1.15 Archivo,sans-serif;margin:0 0 6px;letter-spacing:-.01em}
+#tour p{margin:0 0 10px;font-size:15px}
+#tour .row{align-items:center}
+#tour .n{font:500 13px "IBM Plex Mono",monospace;color:var(--mut);margin-right:auto}
+#toast{display:none}
+#help{position:absolute;inset:0;background:rgba(30,20,10,.35);display:grid;place-items:center;z-index:30;padding:16px}
+#help .pn{max-width:780px;width:100%;max-height:100%;overflow:auto;padding:18px 20px}
+#help h2{font:800 26px Archivo,sans-serif;margin:0 0 10px}
+#help h3{font:600 15px "IBM Plex Sans",sans-serif;margin:14px 0 6px}
+#help .cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(15em,1fr));gap:4px 24px;font-size:14px}
+#help kbd{font:500 13px "IBM Plex Mono",monospace;background:#fff;border:1px solid var(--line);border-bottom-width:2px;border-radius:5px;padding:0 5px;margin-right:6px}
+#help p{font-size:14px;margin:6px 0}
+#labels{position:absolute;inset:0;pointer-events:none;z-index:2;overflow:hidden}
+.lbl{position:absolute;left:0;top:0;pointer-events:auto;border:0;cursor:pointer;background:var(--sign);color:#fff;border-radius:5px;padding:3px 8px 4px;text-align:left;line-height:1.15;white-space:nowrap;box-shadow:0 2px 6px rgba(0,0,0,.25)}
+.lbl::after{content:"";position:absolute;left:50%;bottom:-5px;margin-left:-5px;border:5px solid transparent;border-bottom:0;border-top-color:var(--sign)}
+.lbl b{font:600 13px Archivo,sans-serif;display:block}
+.lbl small{font:13px "IBM Plex Mono",monospace;opacity:.85;display:block}
+.lbl.dist{background:#3a332b}.lbl.dist::after{border-top-color:#3a332b}
+.lbl.node{background:#fff;color:var(--ink);box-shadow:0 1px 4px rgba(0,0,0,.25)}.lbl.node::after{border-top-color:#fff}
+.lbl.down{background:#7a2318;color:#fff}.lbl.down::after{border-top-color:#7a2318}
+body.nolab #labels{display:none}
+@media (max-width:1560px){.kv.opt2{display:none}.brand span{display:none}}
+@media (max-width:1100px){#tour{width:min(520px,calc(100% - 360px))}#insp{width:310px}}
+@media (max-width:760px){
+ #bar{gap:6px 8px;padding:6px 8px}.brand span,.kv.opt{display:none}.brand b{font-size:19px}
+ .hud{order:5;flex-basis:100%;gap:4px 12px}.mob{display:inline-block}#bSlow,#bFast,#hSp,#bHelp{display:none}.btn{min-height:40px}
+ #rail{display:none;top:auto;bottom:0;left:0;right:0;width:auto;max-height:58%;border-radius:14px 14px 0 0;z-index:8}
+ body.railopen #rail{display:block}
+ #insp{top:auto;bottom:0;left:0;right:0;width:auto;max-height:52%;border-radius:14px 14px 0 0;z-index:9}
+ #log{display:none}
+ #toast{display:block;position:absolute;left:10px;right:10px;top:var(--bh,130px);font:13px "IBM Plex Mono",monospace;padding:5px 10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;z-index:3}
+ #tour{left:8px;right:8px;transform:none;width:auto;min-width:0;bottom:8px}
+ .lbl small{display:none}
+}
+</style>
+<div id="log" class="pn" aria-label="Event log"></div>
+<div id="toast" class="pn"></div>
+<div id="tour" class="pn" hidden><h3 id="tT"></h3><p id="tB"></p><div class="row"><span class="n" id="tN"></span><button class="btn sm" id="tInsp" type="button">Inspect</button><button class="btn sm" id="tPrev" type="button">Back</button><button class="btn sm pri" id="tNext" type="button">Next</button><button class="btn sm" id="tX" type="button">Close</button></div></div>
+<div id="help" hidden><div class="pn" role="dialog" aria-label="Keys and legend">
+ <h2>Getting around</h2>
+ <div class="cols">
+  <div><kbd>drag</kbd>pan · <kbd>Shift</kbd>+drag orbit</div><div><kbd>wheel</kbd>zoom · touch: pinch and twist</div>
+  <div><kbd>W A S D</kbd> or arrows move</div><div><kbd>H</kbd>home · <kbd>O</kbd>top-down</div>
+  <div><kbd>1</kbd>–<kbd>8</kbd> jump to a district</div><div><kbd>double-click</kbd> fly to what you clicked</div>
+  <div><kbd>T</kbd>tour · <kbd>Enter</kbd>trace a search</div><div><kbd>I</kbd>trace an index op</div>
+  <div><kbd>K</kbd>/<kbd>P</kbd> pause · <kbd>,</kbd> <kbd>.</kbd> speed</div><div><kbd>M</kbd>stateful ⇄ serverless</div>
+  <div><kbd>L</kbd>labels · <kbd>R</kbd>reset</div><div><kbd>?</kbd>this panel · <kbd>Esc</kbd>close</div>
+ </div>
+ <h3>Reading the city</h3>
+ <p>Each district is one availability zone × one data tier. A building is a node: its height is disk used, its roof colour is the metric chosen under View, its band is its tier (orange while it is recovering shards). Zoom into a district and each node’s roof shows its shard copies as tiles; tiles of indices still being written carry segment towers. Far away, traffic is drawn as streams whose density follows the rate; close up, individual requests appear.</p>
+ <div class="legend" id="legend2"></div>
+ <h3>How much to trust this</h3>
+ <p>This is a model, not an emulator: no Elasticsearch code runs here. Mechanisms follow Elasticsearch 9.5 (stateful) and Elastic Cloud Serverless (stateless), with real setting names and defaults. Storage growth, recoveries and ILM run about 60× faster than real time; single requests are slowed down so you can follow them. Latencies and rates are modelled, not measured, and per-node capacities are round illustrative numbers.</p>
+ <p>An independent educational project, not affiliated with or endorsed by Elastic. Elastic and Elasticsearch are trademarks of their owner. Inspired by PGSimCity, the PostgreSQL city.</p>
+ <div class="row" style="margin-top:10px"><button class="btn pri" id="hX" type="button">Back to the city</button></div>
+</div></div>
+</div>
+<script src="https://cdn.jsdelivr.net/npm/three@0.147.0/build/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/controls/OrbitControls.js"></script>
+<script>
+(function(){
+'use strict';
+const $=s=>document.querySelector(s);
+const bootP=$('#boot p');
+if(!window.THREE||!THREE.OrbitControls){bootP.textContent='The 3D library did not load. Check the connection and reload.';return}
+let renderer;
+try{renderer=new THREE.WebGLRenderer({antialias:true,alpha:true})}catch(e){bootP.textContent='This city needs WebGL, and this browser could not start it.';return}
+const stage=$('#stage');
+renderer.setPixelRatio(Math.min(window.devicePixelRatio||1,2));
+renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFSoftShadowMap;
+stage.appendChild(renderer.domElement);
+const scene=new THREE.Scene();
+scene.fog=new THREE.Fog(0xf0c39a,300,900);
+const camera=new THREE.PerspectiveCamera(40,1,1,8000);
+const controls=new THREE.OrbitControls(camera,renderer.domElement);
+controls.enableDamping=true;controls.dampingFactor=.09;controls.maxPolarAngle=1.42;controls.minDistance=10;controls.screenSpacePanning=false;
+controls.mouseButtons={LEFT:THREE.MOUSE.PAN,MIDDLE:THREE.MOUSE.DOLLY,RIGHT:THREE.MOUSE.ROTATE};
+controls.touches={ONE:THREE.TOUCH.PAN,TWO:THREE.TOUCH.DOLLY_ROTATE};
+scene.add(new THREE.HemisphereLight(0xfff4e8,0x7a6c60,.6));
+const sun=new THREE.DirectionalLight(0xffd6ae,.8);scene.add(sun,sun.target);
+sun.castShadow=true;sun.shadow.mapSize.set(2048,2048);sun.shadow.bias=-.0006;
+scene.add(new THREE.AmbientLight(0xffe4c8,.14));
+
+const V=(x,y,z)=>new THREE.Vector3(x,y,z);
+const G={box:new THREE.BoxGeometry(1,1,1),cyl:new THREE.CylinderGeometry(1,1,1,20),cyl8:new THREE.CylinderGeometry(1,1,1,8),hex:new THREE.CylinderGeometry(1,1,1,6),sph:new THREE.SphereGeometry(1,14,10),pod:new THREE.SphereGeometry(.55,8,6),cone:new THREE.ConeGeometry(1,1,7),oct:new THREE.OctahedronGeometry(1),dome:new THREE.SphereGeometry(1,24,12,0,Math.PI*2,0,Math.PI/2),tor:new THREE.TorusGeometry(1,.05,8,56),pyr:new THREE.ConeGeometry(1,1,4),ring:new THREE.RingGeometry(.985,1,96)};
+const MC={};
+function mt(c,o){o=o||{};const k=c+'|'+(o.e||0)+'|'+(o.op||1)+'|'+(o.r||.85)+'|'+(o.m||0);if(MC[k])return MC[k];const m=new THREE.MeshStandardMaterial({color:c,roughness:o.r||.85,metalness:o.m||0});if(o.e){m.emissive=new THREE.Color(c);m.emissiveIntensity=o.e}if(o.op!=null&&o.op<1){m.transparent=true;m.opacity=o.op;m.depthWrite=false}return MC[k]=m}
+function M(geo,mat,x,y,z,sx,sy,sz,sh){const o=new THREE.Mesh(geo,mat);o.position.set(x,y,z);o.scale.set(sx,sy,sz);o.castShadow=sh!==false;o.receiveShadow=true;return o}
+function bx(g,mat,x,y,z,w,h,d,sh){const o=M(G.box,mat,x,y+h/2,z,w,h,d,sh);g.add(o);return o}
+
+const COL={write:0xfffaf0,ack:0x4fdc72,rej:0xff2f22,ingest:0xff8a24,query:0x3d6bff,fetch:0xffcf2e,rep:0xb6f03c,master:0xa274ff,recov:0xff6a3d,move:0xc4813a,tlog:0xffae12,seg:0x21d4ea,obj:0x9cb8d3,buf:0xff6b9e,merge:0xe04cff};
+const TCOL={hot:0xdf5636,warm:0xc4863c,cold:0x4f9fd4,frozen:0x9a86e0,index:0xdf5636,search:0x3b78d6};
+const TGROUND={hot:0xe8c2ad,warm:0xe6cfa8,cold:0xc9d6df,frozen:0xd6d0e6,index:0xe8c2ad,search:0xc8d3e6};
+const TIERS=['hot','warm','cold','frozen'];
+const ZN=['A','B','C'];
+const ST={S:0,I:1,R:2,U:3};
+const K={FF:60,bpd:5e-7,roll:50,flush:10,elig:2.5,maxSeg:5,low:.85,high:.90,flood:.95,recBW:2.4,objBW:7,conc:2,objConc:4,delay:15,rebal:2,
+ capW:40000,capS:{hot:1500,warm:600,cold:300,frozen:140,search:1500},svc:{hot:3,warm:6,cold:12,frozen:40,search:4},
+ maxShards:1000,maxFrozen:3000,cache:300,coordHeapGB:8,entryB:300,bulk:1000};
+const PRESETS={
+ classic:{
+  demo:{label:'Demo · 14 nodes',zones:3,aware:'on',hot:3,warm:3,cold:2,frozen:1,coord:1,ingest:1,streams:2,P:3,R:1,hh:2,hw:3,hc:3,hf:4,rate:30000,q:8},
+  n30:{label:'30 nodes',zones:3,aware:'on',hot:12,warm:6,cold:3,frozen:3,coord:2,ingest:1,streams:6,P:6,R:1,hh:2,hw:4,hc:6,hf:8,rate:150000,q:20},
+  n100:{label:'100 nodes',zones:3,aware:'on',hot:45,warm:24,cold:12,frozen:9,coord:4,ingest:3,streams:20,P:12,R:1,hh:2,hw:6,hc:10,hf:14,rate:600000,q:40},
+  n1000:{label:'1,000 nodes',zones:3,aware:'on',hot:540,warm:240,cold:120,frozen:60,coord:24,ingest:13,streams:60,P:24,R:1,hh:2,hw:8,hc:12,hf:20,rate:6000000,q:120}},
+ stateless:{
+  demo:{label:'Demo · 9 nodes',zones:3,idx:3,srch:3,idxMax:6,srchMax:6,streams:2,P:3,keep:10,rate:30000,q:8},
+  n30:{label:'30 nodes',zones:3,idx:12,srch:15,idxMax:24,srchMax:30,streams:6,P:6,keep:16,rate:150000,q:20},
+  n100:{label:'100 nodes',zones:3,idx:40,srch:57,idxMax:80,srchMax:114,streams:20,P:12,keep:24,rate:600000,q:40},
+  n1000:{label:'1,000 nodes',zones:3,idx:400,srch:597,idxMax:600,srchMax:900,streams:60,P:24,keep:32,rate:6000000,q:120}}};
+const STREAMS=['logs-app','logs-nginx','metrics-system','logs-k8s','traces-apm','logs-payments','logs-auth','metrics-jvm','logs-cdn','logs-db','logs-queue','metrics-net'];
+const pad=n=>String(n).padStart(2,'0');
+const p3=n=>String(n).padStart(3,'0');
+const fmt=n=>Math.round(n).toLocaleString('en-US');
+const pct=x=>Math.round(x*100)+'%';
+const kfmt=n=>n>=1e6?(n/1e6).toFixed(n>=1e7?0:1)+'M':n>=1e4?Math.round(n/1e3)+'k':n>=1e3?(n/1e3).toFixed(1)+'k':String(Math.round(n));
+const gb=x=>x>=1000?(x/1000).toFixed(1)+' TB':x>=10?Math.round(x)+' GB':x.toFixed(1)+' GB';
+const clock=t=>pad(Math.floor(t/60))+':'+pad(Math.floor(t%60));
+const rnd=(a,b)=>a+Math.random()*(b-a);
+const heatC=(()=>{const st=[0x2bb39a,0xa7d36a,0xf2c94c,0xf2994a,0xe04848].map(h=>new THREE.Color(h));return (v,out)=>{v=Math.max(0,Math.min(1,v))*4;const i=Math.min(3,Math.floor(v));return out.copy(st[i]).lerp(st[i+1],v-i)}})();
+
+let S,VIS,world=null,sel=null,view=null,dirty=true;
+function log(msg,cls){S.log.push({t:S.t,msg,cls:cls||''});if(S.log.length>200)S.log.splice(0,60);S.logV++}
+function logOnce(k,msg,cls,gap){const l=S.lastOnce[k];if(l!=null&&S.t-l<gap)return;S.lastOnce[k]=S.t;log(msg,cls)}
+const isCl=()=>S.mode==='classic';
+
+// ---------- topology ----------
+function makeNodes(cfg){
+ const N=[],cnt={};
+ const add=(kind,tier,zone,name,active)=>{const n={i:N.length,kind,tier,zone,name,up:true,left:false,active:active!==false,cs:new Set(),wl:0,sl:0,wu:0,su:0,heap:.3,recIn:0,recOut:0,extra:0,used:0,inGB:0,disk:0,cap:1000,x:0,z:0,w:0,d:0,cacheCap:K.cache,cache:0,cold:0,hit:1,sms:0,riseAt:-99,throttle:false,rej:0};N.push(n);return n};
+ const nm=(pre,z)=>{const k=pre+z;cnt[k]=(cnt[k]||0)+1;return `${pre}-${ZN[z].toLowerCase()}-${p3(cnt[k])}`};
+ for(let k=0;k<3;k++)add('master',null,k%cfg.zones,'master-'+(k+1));
+ if(S.mode==='classic'){
+  for(let k=0;k<cfg.coord;k++){const z=k%cfg.zones;add('coord',null,z,nm('coord',z))}
+  for(let k=0;k<cfg.ingest;k++){const z=k%cfg.zones;add('ingest',null,z,nm('ingest',z))}
+  for(const t of TIERS)for(let k=0;k<cfg[t];k++){const z=k%cfg.zones;add('data',t,z,nm(t,z))}
+ }else{
+  for(let k=0;k<cfg.idxMax;k++){const z=k%cfg.zones;add('index','index',z,nm('index',z),k<cfg.idx)}
+  for(let k=0;k<cfg.srchMax;k++){const z=k%cfg.zones;add('search','search',z,nm('search',z),k<cfg.srch)}
+ }
+ return N}
+const groupOf=n=>n.kind==='data'?n.tier:n.kind;
+const isBld=n=>n.kind==='data'||n.kind==='index'||n.kind==='search';
+function layout(){
+ const N=S.nodes,cfg=S.cfg,Z=cfg.zones,tot=N.filter(n=>n.active).length;
+ const U=tot<=20?2.2:tot<=60?1.5:1,bw=9*U,bd=7*U,cx=13*U,cz=11*U;
+ const groups=isCl()?TIERS.filter(t=>cfg[t]>0):['index','search'];
+ const per={};groups.forEach(g=>per[g]=[...Array(Z)].map(()=>[]));
+ N.forEach(n=>{if(isBld(n))per[groupOf(n)][n.zone].push(n)});
+ const maxPZ=Math.max(1,...groups.map(g=>Math.max(...per[g].map(a=>a.length))));
+ const C=Math.max(2,Math.ceil(Math.sqrt(maxPZ*1.7)));
+ const zoneW=C*cx,gapZ=18*U,W=Z*zoneW+(Z-1)*gapZ,x0=-W/2;
+ let zc=0;const D=[],gz={};
+ groups.forEach((g,gi)=>{const rows=Math.max(1,...per[g].map(a=>Math.ceil(a.length/C)));const depth=rows*cz;gz[g]={z0:zc,z1:zc+depth};
+  for(let z=0;z<Z;z++){const dx=x0+z*(zoneW+gapZ);per[g][z].forEach((n,i)=>{n.x=dx+((i%C)+.5)*cx;n.z=zc+(Math.floor(i/C)+.5)*cz;n.w=bw;n.d=bd});D.push({key:g+':'+z,g,zone:z,x:dx+zoneW/2,z:zc+depth/2,w:zoneW+5*U,d:depth+5*U,n:per[g][z]})}
+  zc+=depth+(isCl()?16*U:(gi===0?44*U:16*U))});
+ const zEnd=zc-16*U,civZ=-30*U-Math.min(60,W*.04);
+ const civ={coord:{x:-W*.12,z:civZ},ingest:{x:-W*.34,z:civZ},masters:{x:W*.22,z:civZ-4*U},cliW:{x:-W*.12-14*U,z:civZ-46*U},cliR:{x:-W*.12+14*U,z:civZ-46*U}};
+ const grid=(list,c,sp)=>{const cols=Math.max(1,Math.ceil(Math.sqrt(list.length*2.5)));list.forEach((n,i)=>{n.x=c.x+((i%cols)-(cols-1)/2)*sp;n.z=c.z+(Math.floor(i/cols)-.5)*sp;n.w=n.d=4*U})};
+ grid(N.filter(n=>n.kind==='coord'),civ.coord,8*U);grid(N.filter(n=>n.kind==='ingest'),civ.ingest,8*U);
+ N.filter(n=>n.kind==='master').forEach((n,k)=>{n.x=civ.masters.x+(k-1)*9*U;n.z=civ.masters.z+(k===1?5*U:-2*U)});
+ if(isCl()){civ.repo={x:W/2+34*U,z:gz[groups[groups.length-1]].z0+8*U};civ.ilm={x:-W/2-26*U,z:gz[groups[0]].z0+10*U}}
+ else{civ.obj={x:0,z:gz.index.z1+22*U,w:W,d:24*U};civ.proxy=civ.coord}
+ const minX=-W/2-46*U,maxX=W/2+56*U,minZ=civZ-56*U,maxZ=zEnd+10*U;
+ S.L={U,bw,bd,W,D,gz,civ,cx:(minX+maxX)/2,cz:(minZ+maxZ)/2,r:Math.max(maxX-minX,maxZ-minZ)/2,minX,maxX,minZ,maxZ}}
+
+// ---------- data streams, indices, shard copies ----------
+const dname=d=>{const t=new Date(2026,11,10-d);return `${t.getFullYear()}.${pad(t.getMonth()+1)}.${pad(t.getDate())}`};
+function tierAvail(t){if(!isCl())return t;const ord=['frozen','cold','warm','hot'];let i=ord.indexOf(t);while(i<3&&!S.cfg[ord[i]])i++;return ord[i]}
+function makeIndex(st,tier,write,ageDays){const P=S.cfg.P;st.gen++;tier=tierAvail(tier);
+ const ix={id:S.ixN++,name:`.ds-${st.name}-${dname(ageDays||0)}-${String(st.gen).padStart(6,'0')}`,st,gen:st.gen,tier,P,R:isCl()?(tier==='frozen'?0:S.cfg.R):0,sz:new Float64Array(P),rate:new Float64Array(P),copies:[...Array(P)].map(()=>[]),write:!!write,blocked:false,dead:false,born:S.t};
+ S.ix.push(ix);st.list.push(ix);if(write)st.wi=ix;return ix}
+function newCopy(ix,sh,p,kind){const c={id:S.cid++,ix,sh,p,kind,n:-1,st:ST.U,to:-1,rb:0,rt:'',src:-1,last:-1,until:0,fresh:false,luc:null,dead:false,pend:false};ix.copies[sh].push(c);S.copies.push(c);S.byId.set(c.id,c);S.uaDirty=true;return c}
+function attach(c,n){c.n=n.i;n.cs.add(c)}
+function detach(c){if(c.n>=0)S.nodes[c.n].cs.delete(c);c.n=-1}
+function newLuc(){const segs=[];const k=4+Math.floor(Math.random()*6);for(let i=0;i<k;i++)segs.push(i<2?rnd(2.6,4.8):rnd(.1,1.8));return{buf:rnd(0,.3),tlog:rnd(0,7),segs,merging:0,rT:Math.random(),flushes:0,watch:null}}
+function pools(){const P={};S.nodes.forEach(n=>{if(!isBld(n)||!n.active)return;const g=groupOf(n);(P[g]=P[g]||[...Array(S.cfg.zones)].map(()=>[])) [n.zone].push(n)});return P}
+function buildData(){
+ const cfg=S.cfg;S.streams=[];S.ix=[];S.copies=[];S.ixN=0;
+ let wsum=0;for(let s=0;s<cfg.streams;s++){const b=STREAMS[s%STREAMS.length],name=s<STREAMS.length?b:b+'-'+(Math.floor(s/STREAMS.length)+1);const w=1/(1+s*.03);wsum+=w;S.streams.push({id:s,name,w,list:[],gen:0,wi:null})}
+ S.streams.forEach(st=>st.w/=wsum);
+ const PL=pools(),cur={},Z=cfg.zones;
+ const pick=(g,z,avoid)=>{const zs=PL[g]||[];let tries=0;while(tries<Z){const zz=(z+tries)%Z,list=zs[zz];if(list&&list.length){const k=g+zz;for(let j=0;j<list.length;j++){cur[k]=((cur[k]||0)+1)%list.length;const n=list[cur[k]];if(!avoid||!avoid.includes(n))return n}}tries++}return null};
+ const place=(ix)=>{for(let sh=0;sh<ix.P;sh++){
+   if(isCl()){const zp=(ix.id*7+sh)%Z;const p=newCopy(ix,sh,true,'data');const pn=pick(ix.tier,zp);if(pn){attach(p,pn);p.st=ST.S}
+    for(let r=0;r<ix.R;r++){const c=newCopy(ix,sh,false,'data');const zr=(S.cfg.aware!=='off'&&Z>1)?(zp+1+((ix.id+sh+r)%(Z-1)))%Z:Math.floor(Math.random()*Z);const n=pick(ix.tier,zr,pn?[pn]:null);if(n){attach(c,n);c.st=ST.S}}}
+   else{const z=(ix.id*7+sh)%Z;if(ix.write){const p=newCopy(ix,sh,true,'index');const n=pick('index',z);if(n){attach(p,n);p.st=ST.S}}const s=newCopy(ix,sh,false,'search');const n=pick('search',(z+1)%Z);if(n){attach(s,n);s.st=ST.S}}}};
+ for(const st of S.streams){
+  const seq=isCl()?[['frozen',cfg.hf],['cold',cfg.hc],['warm',cfg.hw],['hot',cfg.hh]]:[['search',cfg.keep]];
+  const total=seq.reduce((a,x)=>a+x[1],0);let k=0;const fill=rnd(.05,.85);
+  for(const [t,cnt] of seq)for(let i=0;i<cnt;i++){const last=k===total-1;const ix=makeIndex(st,isCl()?t:'hot',last,total-1-k);for(let sh=0;sh<ix.P;sh++)ix.sz[sh]=last?K.roll*fill*rnd(.95,1.05):K.roll*rnd(.82,1);place(ix);k++}}
+ S.copies.forEach(c=>{if(c.ix.write&&c.kind!=='search')c.luc=newLuc()});
+ S.wcDirty=true;S.uaDirty=true}
+function sizeDisks(){
+ const by={};S.nodes.forEach(n=>{if(!isBld(n)||!n.active)return;let u=0;n.cs.forEach(c=>u+=c.ix.sz[c.sh]*(c.kind==='search'?.25:1));n.used=u;const g=groupOf(n);(by[g]=by[g]||[]).push(u)});
+ const cap={};for(const g in by){const a=by[g],avg=a.reduce((x,y)=>x+y,0)/a.length,mx=Math.max(...a);cap[g]=Math.max(200,Math.ceil(Math.max(avg/.5,mx/.72)/100)*100)}
+ S.cap=cap;S.nodes.forEach(n=>{if(isBld(n)){n.cap=cap[groupOf(n)]||1000;n.cacheCap=n.kind==='search'?Math.max(60,Math.round((cap.search||300)*.55)):K.cache;n.disk=n.used/n.cap}})}
+
+function fresh(mode,key,custom){
+ const cfg=Object.assign({},custom||PRESETS[mode][key]);
+ S={mode,key,cfg,t:0,speed:1,paused:false,nodes:[],streams:[],ix:[],copies:[],byId:new Map(),cid:0,ixN:0,trips:[],timers:[],
+  master:0,term:7,csv:4810,elect:0,lastMaster:-1,q:[],busy:0,pubDur:0,pubs:0,stateMB:0,waves:[],
+  mulW:1,mulQ:1,range:'recent',page:'1',route:'id',refresh:1,heat:'load',surge:false,fillNode:-1,forceRoll:false,
+  acc:0,tk:{},log:[],logV:0,lastOnce:{},trace:null,tour:null,flows:[],tenants:[],detect:[],uaDirty:true,ua:[],rec:new Set(),wc:[],wcDirty:true,
+  misplaced:new Set(),autoI:0,autoS:0,cap:{},flash:{},rolls:0,
+  m:{rejW:0,rejS:0,R:0,Q:0,K:10,cm:0,unavail:0,partial:0,s400:0,ack:0,rej:0,r503:0,sOK:0,sFail:0,p50:0,p99:0,targeted:0,queried:0,skipped:0,recGBs:0,cHeap:.25,hit:1,gets:0,puts:0,hist:[],shards:0,limit:0,bad400:false,breaker:0,waves:1}};
+ S.nodes=makeNodes(cfg);layout();buildData();sizeDisks();S.stateMB=stateMB();
+ const nn=S.nodes.filter(n=>n.active).length;
+ log(isCl()?`${fmt(nn)}-node cluster in ${cfg.zones} zone${cfg.zones>1?'s':''}: ${fmt(S.ix.length)} indices in ${cfg.streams} data streams, ${fmt(S.copies.length)} shard copies. Awareness: ${cfg.aware}.`:`Serverless project on ${fmt(nn)} nodes in ${cfg.zones} zones: ${fmt(S.ix.length)} indices, ${fmt(S.copies.length)} shard copies over an object store.`,'master')}
+
+// ---------- load model: writes, searches, Lucene, ILM, disk ----------
+const servable=c=>c.n>=0&&(c.st===ST.S||c.st===ST.R)&&S.nodes[c.n].up&&(isCl()?c.kind==='data':c.kind==='search');
+function inRange(ix,rank){if(isCl())return S.range==='recent'?ix.tier==='hot':S.range==='month'?ix.tier!=='frozen':true;const k=S.cfg.keep;return S.range==='recent'?rank<2:S.range==='month'?rank<Math.ceil(k*.6):true}
+function computeLoad(dt){
+ const N=S.nodes,Z=S.cfg.zones,m=S.m;
+ for(const n of N){n.wl=0;n.sl=0;n.rej=0;n.ws=0}
+ const R=S.cfg.rate*S.mulW*(S.surge?3:1);
+ const repl=new Float64Array(Z*Z),zw=new Float64Array(Z);let unavail=0,blocked=0;
+ for(const st of S.streams){const wi=st.wi;if(!wi||wi.dead)continue;const Rs=R*st.w,skew=S.route==='tenant'&&st.id===0;
+  for(let sh=0;sh<wi.P;sh++){const r=skew?Rs*(sh===0?.8:.2/Math.max(1,wi.P-1)):Rs/wi.P;wi.rate[sh]=r;
+   if(wi.blocked){blocked+=r;continue}
+   const cs=wi.copies[sh];let pr=null;for(const c of cs)if(c.p&&c.kind!=='search'&&(c.st===ST.S||c.st===ST.R)&&N[c.n].up){pr=c;break}
+   if(!pr){unavail+=r;continue}
+   const pz=N[pr.n].zone;zw[pz]+=r;
+   for(const c of cs){if(c.kind==='search'||c.n<0||c.st===ST.U)continue;const n=N[c.n];if(!n.up)continue;n.wl+=r;if(c.st===ST.R&&c.to>=0)N[c.to].wl+=r;if(c!==pr)repl[pz*Z+n.zone]+=r}
+   wi.sz[sh]+=r*K.bpd*K.FF*dt}}
+ let excess=0;
+ for(const n of N){if(n.kind!=='data'&&n.kind!=='index')continue;if(!n.up||!n.active){n.wu=0;continue}const cap=K.capW*(n.throttle?.6:1);n.wu=n.wl/cap;if(n.wl>cap){n.rej=n.wl-cap;excess+=n.rej}}
+ const rejDocs=Math.min(Math.max(0,R-unavail-blocked),excess*(isCl()?.55:1));
+ m.ack=Math.max(0,R-unavail-blocked-rejDocs);m.rejW=(rejDocs+blocked)/K.bulk;m.r503=unavail/K.bulk;m.blockedDocs=blocked;m.unavail=unavail;S.repl=repl;S.zw=zw;m.R=R;
+ searchLoad();
+ m.rej=m.rejW+m.rejS;
+ for(const n of N){if(n.kind==='data'||n.kind==='index'||n.kind==='search')n.heap=Math.min(.98,.24+n.cs.size*(n.kind==='data'&&n.tier==='frozen'?.00012:.0009)+Math.min(1.2,n.wu)*.16+Math.min(1.2,n.su)*.1+(n.recIn+n.recOut)*.02);else if(n.kind==='coord')n.heap=m.cHeap;else if(n.kind==='master')n.heap=Math.min(.98,.2+S.stateMB/9000+S.q.length*.00002)}}
+function searchLoad(){
+ const N=S.nodes,m=S.m,Q=S.cfg.q*S.mulQ,pg=S.page,Kk=pg==='sa'?10:(+pg-1)*10+10;
+ m.bad400=pg!=='sa'&&Kk>10000;m.K=Kk;
+ let targeted=0,queried=0,failed=0;
+ for(const st of S.streams){if(!st.name.startsWith('logs'))continue;let rank=0;
+  for(let i=st.list.length-1;i>=0;i--){const ix=st.list[i];if(ix.dead)continue;targeted+=ix.P;const ok=inRange(ix,rank);rank++;if(!ok)continue;
+   for(let sh=0;sh<ix.P;sh++){let k=0;const cs=ix.copies[sh];for(const c of cs)if(servable(c))k++;if(!k){failed++;continue}queried++;const share=Q/k;
+    for(const c of cs)if(servable(c)){const n=N[c.n];n.sl+=share;if(c.kind==='search')n.ws+=ix.sz[sh]*.25}}}}
+ m.targeted=targeted;m.queried=queried;m.failedShards=failed;m.skipped=Math.max(0,targeted-queried-failed);m.Q=Q;
+ let mx=0,acc=0,wsum=0,shardRej=0,miss=0;
+ for(const n of N){if(!isBld(n)){continue}n.su=0;n.sms=0;if(!n.sl||!n.up||!n.active)continue;const g=groupOf(n),cap=K.capS[g]||1000;n.su=n.sl/cap;
+  if(n.kind==='search'){const base=n.ws>0?Math.min(1,n.cacheCap/n.ws):1;n.hit=base*(1-.85*n.cold);miss+=n.sl*(1-n.hit)}
+  const f=1/(1-Math.min(.83,n.su)),waves=Math.max(1,Math.ceil(n.sl/Math.max(Q,1e-6)/5));
+  const svc=(K.svc[g]||4)+(n.kind==='search'?(1-n.hit)*25:0)+(Kk>10?Kk*.0004:0);
+  n.sms=svc*f*waves;if(n.sms>mx)mx=n.sms;acc+=n.sms*n.sl;wsum+=n.sl;if(n.su>1)shardRej+=n.sl-cap}
+ m.waves=wsum?Math.max(1,Math.ceil(queried/Math.max(1,N.filter(n=>n.sl>0).length)/5)):1;
+ const cm=targeted>128?2+targeted*.0008:0,red=queried*Kk*.00002;
+ m.p99=queried?1.5+cm+mx+red+3:0;m.p50=queried?1.5+cm+(wsum?acc/wsum:0)+red+2:0;m.cm=cm;
+ const coords=isCl()?N.filter(n=>n.kind==='coord'&&n.up).length:Math.max(1,N.filter(n=>n.kind==='search'&&n.up&&n.active).length);
+ const perGB=queried*Kk*K.entryB/1e9,conc=Q*m.p99/1000/Math.max(1,coords);
+ m.cHeap=Math.min(1.6,.25+conc*perGB/K.coordHeapGB);m.breaker=m.cHeap>.95?Math.min(1,1-.95/m.cHeap+.05):0;
+ m.partial=Q&&queried?Math.min(1,shardRej/(Q*queried)):0;
+ m.sOK=m.bad400?0:Q*(1-m.breaker);m.rejS=m.bad400?0:Q*m.breaker+(m.partial>.5?Q*.2:0);m.s400=m.bad400?Q:0;
+ const hits=N.filter(n=>n.kind==='search'&&n.sl>0);m.hit=hits.length?hits.reduce((a,n)=>a+n.hit*n.sl,0)/Math.max(1e-9,hits.reduce((a,n)=>a+n.sl,0)):1;m.gets=miss}
+function lucTick(dt){
+ if(S.wcDirty){S.wc=S.copies.filter(c=>c.luc&&!c.dead);S.wcDirty=false}
+ for(const n of S.nodes)n.thr=false;
+ for(const c of S.wc){if(c.dead||c.n<0||c.st===ST.U||!c.luc)continue;const L=c.luc,g=c.ix.rate[c.sh]*K.bpd*K.FF;
+  L.buf+=g*dt;L.tlog+=g*dt;L.rT+=dt;
+  if((S.refresh>0&&L.rT>=S.refresh)||L.buf>2.4){L.rT=0;if(L.buf>.0005){L.segs.push(L.buf);L.buf=0;L.refreshAt=S.t;if(!isCl())L.tlog=0;if(L.watch)refreshWatch(c)}}
+  if(isCl()&&L.tlog>=K.flush){L.tlog=0;L.flushes++}
+  const small=L.segs.reduce((a,s)=>a+(s<K.elig?1:0),0);
+  if(L.merging>0){L.merging-=dt;if(L.merging<=0){L.segs.sort((a,b)=>a-b);let sum=0,k=0;while(k<L.segs.length&&k<10&&L.segs[k]<K.elig&&sum+L.segs[k]<=K.maxSeg){sum+=L.segs[k];k++}if(k>=2){L.segs=L.segs.slice(k);L.segs.push(sum*.97)}}}
+  else if(small>=10)L.merging=1+Math.random();
+  if(small>=22)S.nodes[c.n].thr=true;
+  if(L.segs.length>48)L.segs.splice(0,L.segs.length-48)}
+ for(const n of S.nodes)if(n.thr!==n.throttle){n.throttle=n.thr;if(n.thr)logOnce('thr',`${n.name}: now throttling indexing, merges are falling behind`,'warn',8)}}
+function stateMB(){let ix=0;for(const x of S.ix)if(!x.dead)ix++;return .4+S.nodes.length*.004+ix*.04+S.copies.length*.0012}
+
+// ---------- ILM / data stream lifecycle ----------
+function ilmTick(){
+ for(const st of S.streams){const wi=st.wi;if(!wi||wi.dead||st.rolling)continue;let mx=0;for(let i=0;i<wi.P;i++)mx=Math.max(mx,wi.sz[i]);
+  if(mx>=K.roll||S.forceRoll){st.rolling=true;const why=mx>=K.roll?'max_primary_shard_size: 50gb':'manual _rollover';enqueue('create-index',()=>rollover(st,why))}}
+ S.forceRoll=false}
+function rollover(st,why){
+ st.rolling=false;const old=st.wi;old.write=false;old.copies.forEach(a=>a.forEach(c=>c.luc=null));
+ const ix=makeIndex(st,'hot',true,0);
+ for(let sh=0;sh<ix.P;sh++){
+  if(isCl()){const p=newCopy(ix,sh,true,'data');p.fresh=true;p.luc=newLuc0();for(let r=0;r<ix.R;r++){const c=newCopy(ix,sh,false,'data');c.luc=newLuc0()}}
+  else{const p=newCopy(ix,sh,true,'index');p.fresh=true;p.luc=newLuc0();newCopy(ix,sh,false,'search')}}
+ S.wcDirty=true;S.rolls=(S.rolls||0)+1;S.flash.hot=S.t;
+ logOnce('roll',`${isCl()?'ILM':'Lifecycle'} rollover (${why}): ${st.name} now writes to ${ix.name}${S.cfg.streams>6?' (and other streams keep rolling over too)':''}`,'',isCl()&&S.cfg.streams>6?12:0);
+ const live=st.list.filter(x=>!x.dead),cfg=S.cfg;
+ if(isCl()){const by=t=>live.filter(x=>x.tier===t);
+  let h=by('hot');if(h.length>cfg.hh)moveTier(h[0],'warm');
+  let w=by('warm');if(w.length>cfg.hw)moveTier(w[0],'cold');
+  let c=by('cold');if(c.length>cfg.hc)toFrozen(c[0]);
+  let f=by('frozen');if(f.length>cfg.hf)delIndex(f[0])}
+ else if(live.length>cfg.keep)delIndex(live[0])}
+const newLuc0=()=>({buf:0,tlog:0,segs:[],merging:0,rT:Math.random(),flushes:0,watch:null});
+function moveTier(ix,t){t=tierAvail(t);if(t===ix.tier)return;ix.tier=t;if(t==='warm')S.flash.warm=S.t;if(t==='cold')S.flash.cold=S.t;ix.copies.forEach(a=>a.forEach(c=>{if(c.n>=0)S.misplaced.add(c)}))}
+function toFrozen(ix){if(!S.cfg.frozen){delIndex(ix);return}const g=ix.sz;S.flash.frozen=S.t;
+ ix.copies.forEach(a=>a.forEach(killCopy));ix.copies=[...Array(ix.P)].map(()=>[]);ix.R=0;ix.tier='frozen';
+ for(let sh=0;sh<ix.P;sh++){const c=newCopy(ix,sh,true,'data');c.snap=true;c.srcTier='cold'}}
+function delIndex(ix){ix.dead=true;S.flash.del=S.t;ix.copies.forEach(a=>a.forEach(killCopy))}
+function killCopy(c){if(c.dead)return;c.dead=true;if(c.st===ST.I||c.st===ST.R)endRec(c);detach(c);S.misplaced.delete(c);S.uaDirty=true;S.wcDirty=true}
+function compact(){S.copies=S.copies.filter(c=>!c.dead);S.byId=new Map(S.copies.map(c=>[c.id,c]));S.ix=S.ix.filter(x=>!x.dead);S.streams.forEach(st=>{st.list=st.list.filter(x=>!x.dead)})}
+
+// ---------- disk watermarks ----------
+function diskTick(){
+ const N=S.nodes;
+ for(const n of N){if(!isBld(n)||!n.active)continue;let u=0;for(const c of n.cs)u+=c.ix.sz[c.sh]*(c.kind==='search'?.25:1);
+  if(n.i===S.fillNode&&n.up)n.extra=Math.max(0,Math.min(n.extra+n.cap*.03,n.cap*.995-u-n.inGB));
+  n.used=u+n.extra+n.inGB;n.disk=n.used/n.cap;if(n.kind==='search'){n.cache=Math.min(n.cacheCap,n.ws*n.hit);n.cold=Math.max(0,n.cold-.04)}}
+ if(!isCl())return;
+ const data=N.filter(n=>n.kind==='data'&&n.up&&n.tier!=='frozen');
+ const lows=data.filter(n=>n.disk>=K.low).length,highs=data.filter(n=>n.disk>=K.high);S.highNodes=highs;
+ if(lows&&lows!==S.lowsN)logOnce('low',`low disk watermark [85%] exceeded on ${lows} node${lows>1?'s':''}: no new shard copies go there`,'warn',6);S.lowsN=lows;
+ if(highs.length&&highs.length!==S.highsN)logOnce('high',`high disk watermark [90%] exceeded on ${highs.length} node${highs.length>1?'s':''}: shards will be relocated away`,'warn',6);S.highsN=highs.length;
+ const bl=new Set();data.forEach(n=>{if(n.disk>=K.flood)n.cs.forEach(c=>bl.add(c.ix))});
+ const hiSet=new Set(highs.map(n=>n.i));let nb=0,rel=0;
+ for(const ix of S.ix){if(ix.dead)continue;if(bl.has(ix)&&!ix.blocked){ix.blocked=true;nb++}else if(ix.blocked&&!bl.has(ix)){let still=false;ix.copies.forEach(a=>a.forEach(c=>{if(c.n>=0&&hiSet.has(c.n))still=true}));if(!still){ix.blocked=false;rel++}}}
+ if(nb){log(`flood-stage watermark [95%]: ${nb} ind${nb>1?'ices':'ex'} with a shard on a full node got index.blocks.read_only_allow_delete; writes to ${nb>1?'them':'it'} now fail with 429`,'bad');enqueue('settings',()=>{})}
+ if(rel){log(`read-only block removed from ${rel} ind${rel>1?'ices':'ex'}: no copy is left on a node above the high watermark`,'good');enqueue('settings',()=>{})}}
+
+// ---------- master: task queue, batching, publication ----------
+const BATCH={'shard-started':1500,'node-left':400,'node-join':400,'create-index':25,'delete-index':50,settings:50,reroute:1};
+function enqueue(type,fn){S.q.push({type,fn,t:S.t})}
+function masterTick(dt){
+ if(S.master<0)return;
+ if(S.busy>0){S.busy-=dt;if(S.busy<=0){S.csv++;S.pubs++}return}
+ if(!S.q.length){if(S.t-(S.lastRR||0)>1&&needsReroute()){S.lastRR=S.t;S.q.push({type:'reroute',fn:null,t:S.t})}else return}
+ const type=S.q[0].type,cap=BATCH[type]||50,batch=[],rest=[];
+ for(const t of S.q){if(t.type===type&&batch.length<cap)batch.push(t);else rest.push(t)}
+ S.q=rest;for(const t of batch)if(t.fn)t.fn();
+ reroute();S.stateMB=stateMB();
+ const up=S.nodes.reduce((a,n)=>a+(n.up&&n.active?1:0),0);
+ const dur=.1+up*.0009+S.stateMB*.0025+(type==='create-index'?batch.length*.02:batch.length*.0003);
+ S.busy=dur;S.pubDur=dur;S.lastType=type;S.lastBatch=batch.length;S.waves.push({t:S.t,dur});if(S.waves.length>4)S.waves.shift();
+ if(type==='node-left')log(`cluster state v${S.csv+1}: ${batch.length} node${batch.length>1?'s':''} removed in one batch; ${S.m.promo||0} replicas promoted so far, ${S.ua.length} copies unassigned`,'master');
+ else if(type==='node-join')log(`cluster state v${S.csv+1}: ${batch.length} node${batch.length>1?'s':''} joined`,'master');
+ else if(type==='shard-started'&&batch.length>=200)logOnce('ss',`cluster state v${S.csv+1}: ${fmt(batch.length)} shard-started tasks batched into one publication (${(dur).toFixed(2)} s to reach ${fmt(up)} nodes)`,'master',6);
+ else if(type==='create-index'&&S.q.some(t=>t.type==='create-index'))logOnce('ci',`master: ${S.q.filter(t=>t.type==='create-index').length} index creations still queued, ${batch.length} per publication`,'master',6)}
+function needsReroute(){if(S.uaDirty)return true;if(S.misplaced.size)return true;if(isCl()&&S.highNodes&&S.highNodes.length)return true;return S.ua.some(c=>!c.dead&&c.st===ST.U&&(c.kind!=='data'||c.p||S.t>=c.until||c.last>=0))||imbalance()}
+function election(){if(S.master>=0||!S.elect||S.t<S.elect)return;const up=[0,1,2].filter(i=>S.nodes[i].up);
+ if(up.length>=2){S.master=up.find(i=>i!==S.lastMaster);if(S.master==null)S.master=up[0];S.term++;S.elect=0;log(`${S.nodes[S.master].name} elected master for term ${S.term} by ${up.length} of 3 master-eligible nodes`,'good');enqueue('settings',()=>{})}
+ else{S.elect=S.t+2;logOnce('nq','No quorum: only one master-eligible node is up, so no master can be elected. Nothing in the cluster state can change.','bad',12)}}
+
+// ---------- allocation ----------
+function poolsG(){if(S.pg&&!S.pgDirty)return S.pg;const P={};S.nodes.forEach(n=>{if(isBld(n)&&n.active)(P[groupOf(n)]=P[groupOf(n)]||[]).push(n)});S.pg=P;S.pgDirty=false;return P}
+function liveZones(){const L={};S.nodes.forEach(n=>{if(isBld(n)&&n.active&&n.up&&!n.left){const g=groupOf(n);(L[g]=L[g]||new Set()).add(n.zone)}});S.lz={};for(const g in L)S.lz[g]=L[g].size}
+function awareOK(c,n){const a=S.cfg.aware,Z=S.cfg.zones;if(!isCl()||a==='off'||Z<2)return true;const total=1+c.ix.R;if(total<2)return true;
+ let inZ=0;for(const x of c.ix.copies[c.sh]){if(x===c||x.dead)continue;const ni=x.st===ST.R&&x.to>=0?x.to:x.n;if(ni>=0&&S.nodes[ni].zone===n.zone)inZ++}
+ const zs=a==='forced'?Z:(S.lz&&S.lz[c.ix.tier])||Z;return inZ+1<=Math.ceil(total/Math.max(1,zs))}
+function canHost(c,n,ignoreDisk,isNew){
+ if(!n.up||n.left||!n.active)return false;if(groupOf(n)!==(c.kind==='data'?c.ix.tier:c.kind))return false;
+ for(const x of c.ix.copies[c.sh])if(x!==c&&!x.dead&&(x.n===n.i||x.to===n.i))return false;
+ if(!awareOK(c,n))return false;
+ if(isCl()&&!ignoreDisk&&n.tier!=='frozen'&&(n.used+c.ix.sz[c.sh])/n.cap>=K.low)return false;
+ if(!isNew&&n.recIn>=(isCl()?K.conc:K.objConc))return false;return true}
+function pickTarget(c,g,isNew){const pool=poolsG()[g];if(!pool||!pool.length)return null;const n=pool.length,all=n<=40,tries=all?n:30;let best=null,bs=1e9;
+ for(let i=0;i<tries;i++){const nd=all?pool[i]:pool[(Math.random()*n)|0];if(!canHost(c,nd,false,isNew))continue;const s=nd.cs.size+nd.disk*40+nd.recIn*4+(nd.cold||0)*6+Math.random()*.5;if(s<bs){bs=s;best=nd}}return best}
+function startRec(c,n,type,src){attach(c,n);c.st=ST.I;c.rt=type;c.src=src;c.on=true;const sz=c.ix.sz[c.sh];
+ c.rb=type==='new'?.01:type==='ops'?sz*.04+.2:type==='local'?sz*.08+.3:type==='snap'?sz*.02+.3:type==='open'?.25:type==='obj'?sz*.5+.3:sz+.05;
+ n.recIn++;if(src>=0)S.nodes[src].recOut++;S.rec.add(c);S.uaDirty=true;if(c.kind==='search')n.cold=Math.min(1,n.cold+2/Math.max(4,n.cs.size))}
+function relocate(c,t,why){c.st=ST.R;c.to=t.i;c.rt=why;c.src=c.n;c.on=true;const sz=c.ix.sz[c.sh];c.rb=(c.kind==='search'?.25:isCl()?sz:sz*.5)+.1;t.recIn++;S.nodes[c.n].recOut++;t.inGB+=sz;S.rec.add(c);if(c.kind==='search')t.cold=Math.min(1,t.cold+2/Math.max(4,t.cs.size))}
+function endRec(c){if(!c.on)return;c.on=false;const N=S.nodes;const tg=c.st===ST.R?N[c.to]:(c.n>=0?N[c.n]:null);if(tg){tg.recIn=Math.max(0,tg.recIn-1);if(c.st===ST.R)tg.inGB=Math.max(0,tg.inGB-c.ix.sz[c.sh])}if(c.src>=0)N[c.src].recOut=Math.max(0,N[c.src].recOut-1);S.rec.delete(c);c.pend=false}
+function finishRec(c){if(c.dead||!c.on)return;const wasR=c.st===ST.R;endRec(c);if(wasR){const t=S.nodes[c.to];detach(c);attach(c,t);c.to=-1}c.st=ST.S;c.fresh=false;c.last=-1;c.snap=false;c.src=-1}
+function recTick(dt){const N=S.nodes;let gbs=0;
+ for(const c of S.rec){if(c.dead){S.rec.delete(c);continue}if(c.pend)continue;const tg=c.st===ST.R?N[c.to]:N[c.n];if(!tg)continue;const src=c.src>=0?N[c.src]:null;
+  const obj=!isCl()||c.rt==='snap'||c.rt==='open';const bw=obj?K.objBW:K.recBW;const share=bw/Math.max(1,tg.recIn,(!obj&&src)?src.recOut:1);
+  c.rb-=share*dt;gbs+=share;if(c.rb<=0){c.pend=true;enqueue('shard-started',()=>finishRec(c))}}
+ S.m.recGBs=gbs}
+function tryAlloc(c){const N=S.nodes,ix=c.ix;
+ if(c.kind==='search'){const t=pickTarget(c,'search');if(t){startRec(c,t,'open',-1);return 1}return 0}
+ if(c.kind==='index'){const t=pickTarget(c,'index',c.fresh);if(t){startRec(c,t,c.fresh?'new':'obj',-1);return 1}return 0}
+ if(c.p){if(c.snap||ix.tier==='frozen'){const t=pickTarget(c,ix.tier,true);if(t){startRec(c,t,'snap',-1);return 1}return 0}
+  if(c.fresh){const t=pickTarget(c,ix.tier,true);if(t){startRec(c,t,'new',-1);return 1}return 0}
+  if(c.last>=0){const n=N[c.last];if(n.up&&!n.left&&canHost(c,n,true,true)){startRec(c,n,'local',-1);return 1}}return 0}
+ const pr=ix.copies[c.sh].find(x=>x.p&&!x.dead&&(x.st===ST.S||x.st===ST.R)&&N[x.n].up);if(!pr)return 0;
+ if(c.last>=0){const n=N[c.last];if(n.up&&!n.left&&canHost(c,n)){startRec(c,n,'ops',-1);return 1}}
+ if(N[pr.n].recOut>=K.conc)return 0;
+ if(S.t<c.until)return 0;const t=pickTarget(c,ix.tier);if(t){startRec(c,t,'peer',pr.n);return 1}return 0}
+function reroute(){
+ if(S.uaDirty){S.ua=S.copies.filter(c=>!c.dead&&c.st===ST.U);S.uaDirty=false}
+ liveZones();let budget=isCl()?3000:6000;const N=S.nodes;
+ for(const pass of [true,false])for(const c of S.ua){if(budget<=0)break;if(c.dead||c.st!==ST.U||c.p!==pass)continue;budget--;tryAlloc(c)}
+ S.ua=S.ua.filter(c=>!c.dead&&c.st===ST.U);
+ for(const c of S.misplaced){if(budget<=0)break;if(c.dead||c.n<0){S.misplaced.delete(c);continue}if(c.st!==ST.S)continue;const n=N[c.n];if(groupOf(n)===c.ix.tier){S.misplaced.delete(c);continue}if(n.recOut>=K.conc||!n.up)continue;budget--;const t=pickTarget(c,c.ix.tier);if(t){relocate(c,t,'ilm');S.misplaced.delete(c)}}
+ if(isCl()&&S.highNodes)for(const n of S.highNodes){if(n.recOut>=K.conc)continue;let pick=null;for(const c of n.cs)if(c.st===ST.S&&(!pick||c.ix.sz[c.sh]>pick.ix.sz[pick.sh]))pick=c;if(!pick)continue;const t=pickTarget(pick,pick.ix.tier);if(t)relocate(pick,t,'disk');else logOnce('nodisk',`${n.name} is over the high watermark but no node can take a shard without crossing 85%`,'warn',15)}
+ rebalance()}
+function imbalance(){if(S.ua.length||S.t-(S.lastRB||0)<1.5)return false;const P=poolsG();for(const g in P){let mn=1e9,mx=0;for(const n of P[g]){if(!n.up||n.left)continue;const k=n.cs.size;if(k<mn)mn=k;if(k>mx)mx=k}if(mx-mn>=Math.max(2,mx*.25))return true}return false}
+function rebalance(){if(S.ua.length)return;S.lastRB=S.t;let moving=0;for(const c of S.rec)if(c.st===ST.R&&c.rt==='rebalance')moving++;
+ const limit=isCl()?K.rebal:Math.max(4,Math.round(S.nodes.filter(n=>n.active).length*.05));if(moving>=limit)return;const P=poolsG();
+ for(const g in P){if(moving>=limit)break;const up=P[g].filter(n=>n.up&&!n.left);if(up.length<2)continue;up.sort((a,b)=>a.cs.size-b.cs.size);
+  for(let k=0;k<4&&moving<limit;k++){const lo=up[k],hi=up[up.length-1-k];if(!lo||!hi||lo===hi||hi.cs.size-lo.cs.size<Math.max(2,hi.cs.size*.25))break;if(hi.recOut>=K.conc)continue;
+   let pick=null;for(const c of hi.cs)if(c.st===ST.S&&canHost(c,lo)){pick=c;if(!c.p)break}if(pick){relocate(pick,lo,'rebalance');moving++}}}}
+
+// ---------- failures and recovery ----------
+function killNode(n){if(!n||!n.up||!n.active)return;n.up=false;
+ if(n.kind==='master'){if(S.master===n.i){S.lastMaster=n.i;S.master=-1;S.busy=0;S.elect=S.t+2;log(`elected master ${n.name} is gone; the others notice the failed leader checks and hold an election`,'warn')}return}
+ S.detect.push({i:n.i,at:S.t+(isCl()?3:2)})}
+function nodeLeft(n){if(n.up||n.left)return;n.left=true;const N=S.nodes;
+ for(const c of [...S.rec]){if(c.dead)continue;if(c.st===ST.R&&c.to===n.i){endRec(c);c.st=ST.S;c.to=-1;c.src=-1;continue}if(c.st===ST.I&&c.src===n.i&&c.n!==n.i){endRec(c);detach(c);c.st=ST.U;c.until=0;S.uaDirty=true}}
+ for(const c of [...n.cs])lostCopy(c,n);n.recIn=0;n.recOut=0;n.inGB=0}
+function lostCopy(c,n){const N=S.nodes;const live=c.st===ST.S||c.st===ST.R;if(c.on)endRec(c);c.to=-1;detach(c);S.uaDirty=true;
+ if(c.kind!=='data'){c.st=ST.U;c.until=0;return}
+ if(c.p&&live){const r=c.ix.copies[c.sh].find(x=>x!==c&&!x.dead&&!x.p&&x.st===ST.S&&N[x.n].up);if(r){r.p=true;c.p=false;S.m.promo=(S.m.promo||0)+1;if(!r.luc&&c.luc)r.luc=c.luc}}
+ c.st=ST.U;c.last=n.i;c.until=c.p?0:S.t+K.delay;if(c.ix.tier==='frozen'){c.snap=true;c.last=-1}}
+function restoreAll(){let k=0;S.zoneDown=null;for(const n of S.nodes){if(n.active&&!n.up){n.up=true;k++;if(n.kind==='master'){if(S.master<0)S.elect=S.t+.5;continue}if(n.left)enqueue('node-join',()=>{n.left=false;S.pgDirty=true});S.detect=S.detect.filter(d=>d.i!==n.i)}}
+ if(k)log(`${k} node${k>1?'s':''} back up; they rejoin through the master`,'good')}
+function killZone(z){S.zoneDown=z;const ns=S.nodes.filter(n=>n.zone===z&&n.up&&n.active);ns.forEach(killNode);log(`zone ${ZN[z]} is down: ${ns.length} nodes stopped responding at once`,'bad')}
+function autoTick(){if(isCl())return;const P=poolsG(),m=S.m;
+ const ix=(P.index||[]).filter(n=>n.up),sr=(P.search||[]).filter(n=>n.up);
+ const wu=ix.length?ix.reduce((a,n)=>a+n.wu,0)/ix.length:2,su=sr.length?sr.reduce((a,n)=>a+n.su,0)/sr.length:2;
+ S.autoI=(wu>.75||m.rejW>.5)?S.autoI+1:Math.max(0,S.autoI-1);S.autoS=(su>.7||m.hit<.7)?S.autoS+1:Math.max(0,S.autoS-1);
+ if(S.autoI>=3){S.autoI=0;scaleTier('index',Math.max(1,Math.ceil(ix.length*.15)))}
+ if(S.autoS>=3){S.autoS=0;scaleTier('search',Math.max(1,Math.ceil(sr.length*.15)))}}
+function scaleTier(kind,k){const lots=S.nodes.filter(n=>n.kind===kind&&!n.active);if(!lots.length){logOnce('max'+kind,`autoscaler: ${kind==='index'?'indexing':'search'} tier is at its maximum size`,'warn',20);return}
+ const upZ=[0,0,0];S.nodes.forEach(n=>{if(n.kind===kind&&n.active&&n.up)upZ[n.zone]++});lots.sort((a,b)=>upZ[a.zone]-upZ[b.zone]||(S.nodes[a.i].up?0:1));
+ const add=lots.filter(n=>S.zoneDown!==n.zone).slice(0,k);add.forEach(n=>{n.active=true;n.up=true;n.left=false;n.riseAt=S.t});S.pgDirty=true;
+ if(add.length){log(`autoscaler: +${add.length} ${kind==='index'?'indexing':'search'} node${add.length>1?'s':''}; shards move to them through the object store`,'good');enqueue('node-join',()=>{})}}
+function tenantBurst(n){const cfg=S.cfg,nf=S.nodes.filter(x=>x.kind==='data'&&x.tier!=='frozen'&&x.up).length,limit=K.maxShards*nf;
+ let open=0;for(const c of S.copies)if(!c.dead&&c.ix.tier!=='frozen')open++;
+ const per=5*(1+cfg.R);let made=0,refused=0;
+ if(!S.tStream){S.tStream={id:999,name:'tenant',w:0,list:[],gen:0,wi:null,tenant:true};S.streams.push(S.tStream)}
+ for(let i=0;i<n;i++){if(open+per>limit){refused++;continue}open+=per;made++;
+  enqueue('create-index',()=>{const st=S.tStream;st.gen++;const P=5;const ix={id:S.ixN++,name:`tenant-${String(st.gen).padStart(5,'0')}`,st,gen:st.gen,tier:'hot',P,R:cfg.R,sz:new Float64Array(P).fill(.15),rate:new Float64Array(P),copies:[...Array(P)].map(()=>[]),write:false,blocked:false,dead:false,born:S.t,tenant:true};S.ix.push(ix);st.list.push(ix);
+   for(let sh=0;sh<P;sh++){const p=newCopy(ix,sh,true,'data');p.fresh=true;for(let r=0;r<ix.R;r++)newCopy(ix,sh,false,'data')}})}
+ S.m.limit=limit;
+ if(made)log(`PUT ${made} tenant indices (5 primaries, ${cfg.R} replica): ${fmt(made*per)} new shard copies queued at the master`,'warn');
+ if(refused)log(`validation_exception: this action would add [${per}] shards, but this cluster currently has [${fmt(open)}]/[${fmt(limit)}] maximum normal shards open (cluster.max_shards_per_node 1000 × ${nf} data nodes); ${refused} creations refused`,'bad')}
+function tenantDrop(){const st=S.tStream;if(!st)return;const l=st.list.filter(x=>!x.dead);l.forEach(ix=>enqueue('delete-index',()=>delIndex(ix)));if(l.length)log(`DELETE ${l.length} tenant indices`,'good')}
+
+// ---------- pods (single requests) ----------
+const CC={};const col=h=>CC[h]||(CC[h]=new THREE.Color(h));
+const topOf=n=>V(n.x,(n.h||6)+1.5*S.L.U,n.z);
+const civP=k=>{const c=S.L.civ[k]||S.L.civ.coord;return V(c.x,(k==='cliW'||k==='cliR')?22*S.L.U:6*S.L.U,c.z)};
+const distP=(g,z)=>{const d=S.L.D.find(x=>x.key===g+':'+z);return d?V(d.x,7*S.L.U,d.z):V(0,5,0)};
+function trip(a,b,c,size,cb,o,dur){const p0=a.isVector3?a.clone():topOf(a),p2=b.isVector3?b.clone():topOf(b);const d=p0.distanceTo(p2);
+ if(d<.5){if(cb)S.timers.push({at:S.t+.1,fn:cb});return}const p1=p0.clone().add(p2).multiplyScalar(.5);p1.y+=3*S.L.U+d*.18;
+ S.trips.push({p0,p1,p2,t:0,dur:dur||(.5+Math.min(3.2,d/(46*S.L.U))),c:col(c),size:(size||1)*S.L.U*(o&&o.tr?1.9:1),cb})}
+function tripsTick(dt){const arr=S.trips;S.trips=[];const fin=[];for(const tr of arr){tr.t+=dt/tr.dur;if(tr.t>=1)fin.push(tr);else S.trips.push(tr)}for(const tr of fin)if(tr.cb)tr.cb()}
+const upOf=k=>{const l=S.nodes.filter(n=>n.kind===k&&n.up&&n.active);return l.length?l[(Math.random()*l.length)|0]:null};
+function sampledPods(dt){const D=VIS.detail;if(!D||!D.length||S.trips.length>700)return;const N=S.nodes;
+ const from=isCl()?(upOf('ingest')||upOf('coord')):null,qfrom=isCl()?upOf('coord'):null;
+ for(const n of D){if(!n.up)continue;
+  if(n.wl>0&&Math.random()<Math.min(.9,n.wl/K.capW*2.4*dt)){trip(from||civP('coord'),n,COL.write,.8);
+   for(const c of n.cs)if(c.luc&&c.p&&c.st===ST.S){const r=c.ix.copies[c.sh].find(x=>!x.p&&x.n>=0&&!x.dead);if(r&&Math.random()<.5)S.timers.push({at:S.t+.9,fn:()=>{if(r.n>=0)trip(n,N[r.n],COL.rep,.7)}});break}
+   if(!isCl()&&Math.random()<.4)trip(n,civP('obj'),COL.tlog,.6)}
+  if(n.sl>0&&Math.random()<Math.min(.9,n.sl/(K.capS[groupOf(n)]||1000)*2*dt))trip(qfrom||civP('coord'),n,COL.query,.75,()=>trip(n,qfrom||civP('coord'),COL.query,.6));
+  if(n.recIn>0&&Math.random()<.5*dt*n.recIn)for(const c of n.cs)if(c.on){const s=c.src>=0?N[c.src]:null;trip(s||(isCl()?civP('repo'):civP('obj')),n,COL.recov,.9);break}}}
+
+// ---------- flows (aggregate traffic streams) ----------
+function computeFlows(){const F=[],L=S.L,Z=S.cfg.zones,m=S.m,U=L.U;
+ const add=(a,b,c,v,k)=>{if(v>.01)F.push({a,b,c,v:Math.min(2.5,v),k})};
+ const Rb=S.cfg.rate,Qb=S.cfg.q,per=Math.max(1,m.R/Z);
+ add(civP('cliW'),civP(isCl()?'coord':'proxy'),COL.write,m.R/Rb,'w0');
+ add(civP('cliR'),civP(isCl()?'coord':'proxy'),COL.query,m.Q/Math.max(1,Qb),'q0');
+ if(isCl()){add(civP('coord'),civP('ingest'),COL.ingest,m.R/Rb,'w1');for(let z=0;z<Z;z++)add(civP('ingest'),distP('hot',z),COL.write,S.zw[z]/per,'wz'+z);
+  for(let i=0;i<Z;i++)for(let j=0;j<Z;j++)if(i!==j)add(distP('hot',i),distP('hot',j),COL.rep,S.repl[i*Z+j]/per*1.4,'r'+i+j)}
+ else{for(let z=0;z<Z;z++){add(civP('proxy'),distP('index',z),COL.write,S.zw[z]/per,'wz'+z);add(distP('index',z),civP('obj').setX(distP('index',z).x),COL.tlog,S.zw[z]/per,'t'+z)}}
+ const ds={};let mx=0;for(const n of S.nodes){if(!isBld(n)||!n.sl)continue;const k=groupOf(n)+':'+n.zone;ds[k]=(ds[k]||0)+n.sl;if(ds[k]>mx)mx=ds[k]}
+ for(const k in ds){const [g,z]=k.split(':');add(civP(isCl()?'coord':'proxy'),distP(g,+z),COL.query,ds[k]/mx*(m.Q/Math.max(1,Qb)),'s'+k)}
+ if(!isCl()&&m.gets>0){const sz={};for(const n of S.nodes)if(n.kind==='search'&&n.sl)sz[n.zone]=(sz[n.zone]||0)+n.sl*(1-n.hit);for(const z in sz)add(civP('obj').setX(distP('search',+z).x),distP('search',+z),COL.obj,sz[z]/Math.max(1,m.Q*20),'o'+z)}
+ const rf={};for(const c of S.rec){if(c.dead||c.pend)continue;const tg=c.st===ST.R?S.nodes[c.to]:S.nodes[c.n];if(!tg)continue;const src=c.src>=0?S.nodes[c.src]:null;
+  const a=src?groupOf(src)+':'+src.zone:(isCl()?'repo':'obj'),b=groupOf(tg)+':'+tg.zone,key=a+'>'+b+'>'+(c.rt==='ilm'||c.rt==='rebalance'?'m':'r');rf[key]=(rf[key]||0)+1}
+ for(const key in rf){const [a,b,t]=key.split('>');const pa=a==='repo'?civP('repo'):a==='obj'?civP('obj'):distP(...a.split(':').map((v,i)=>i?+v:v));const [g,z]=b.split(':');
+  const pb=distP(g,+z);if(a==='obj')pa.setX(pb.x);add(pa,pb,t==='m'?COL.move:COL.recov,Math.min(2,.25+rf[key]/12),'v'+key)}
+ S.flows=F}
+
+// ---------- traces ----------
+function startTrace(kind,title){if(S.trace&&!S.trace.done)S.trace.done=true;const T={kind,title,steps:[],t0:S.t,done:false,prev:S.speed};S.trace=T;if(S.speed>.5)setSpeed(.5);showView('trace');return T}
+function trc(o,html){if(!o||!o.tr||o.tr.done)return;o.tr.steps.push(html);dirty=true}
+function endTrace(o){if(!o||!o.tr||o.tr.done)return;o.tr.done=true;if(S.trace===o.tr&&o.tr.prev>S.speed)setSpeed(o.tr.prev);dirty=true}
+function refreshWatch(c){const op=c.luc.watch;c.luc.watch=null;if(!op)return;
+ if(isCl()){trc(op,`Refresh on P${c.sh} turns the in-memory buffer into a new segment: the doc is now searchable on this copy. Each replica refreshes on its own clock.`);endTrace(op)}
+ else{trc(op,'Refresh writes a new segment and uploads the commit to the object store; the search shard is told about it.');const s=c.ix.copies[c.sh].find(x=>x.kind==='search'&&x.n>=0);
+  if(s)trip(civP('obj').setX(S.nodes[s.n].x),S.nodes[s.n],COL.seg,.8,()=>{trc(op,`Search shard on ${S.nodes[s.n].name} opens the new commit: the doc is searchable. Its first query will pull the new segment into the cache.`);endTrace(op)},op);else endTrace(op)}}
+function traceIndex(){
+ const N=S.nodes,ls=S.streams.filter(s=>s.wi&&!s.wi.dead&&!s.tenant);if(!ls.length)return;let r=Math.random(),st=ls[0];for(const s of ls){r-=s.w;if(r<=0){st=s;break}}
+ const wi=st.wi,sh=S.route==='tenant'&&st.id===0?0:(Math.random()*wi.P)|0,id=Math.random().toString(36).slice(2,12);
+ const op={tr:startTrace('index',`Index one document into ${st.name}`)};
+ const co=isCl()?upOf('coord'):null,ing=isCl()?upOf('ingest'):null;
+ trc(op,`The shipper sends <code>POST /_bulk</code> with one doc for <code>${st.name}</code> to ${co?co.name:'the proxy'}.`);
+ trip(civP('cliW'),co||civP('proxy'),COL.write,1,()=>{
+  trc(op,`The data stream’s write index is <code>${wi.name}</code>, ${wi.P} primaries. <code>_id</code> “${id}” hashes to shard <b>${sh}</b>${S.route==='tenant'&&st.id===0?' (tenant routing sends 80% of this stream here)':''}.`);
+  const go=()=>{const pr=wi.copies[sh].find(c=>c.p&&!c.dead&&(c.st===ST.S||c.st===ST.R)&&N[c.n].up);
+   if(wi.blocked){trc(op,'<b>429</b> <code>cluster_block_exception</code>: the index has a read-only-allow-delete block from the flood-stage disk watermark.');endTrace(op);return}
+   if(!pr){trc(op,`<b>Shard ${sh} has no active primary.</b> The request waits up to 1m for one, then fails with <code>unavailable_shards_exception</code>.`);endTrace(op);return}
+   const pn=N[pr.n];trip(ing||co||civP('proxy'),pn,COL.write,1,()=>{
+    const q=Math.round(Math.max(0,pn.wu-.7)*40);
+    if(pn.wu>1){trc(op,`<b>429</b> from ${pn.name}: it is at ${pct(pn.wu)} of its indexing capacity, so the write queue is full and indexing pressure rejects the op.`);trip(pn,civP('cliW'),COL.rej,1,()=>endTrace(op),op);return}
+    trc(op,`Primary on <b>${pn.name}</b> (zone ${ZN[pn.zone]}, ${pct(pn.wu)} busy${q?`, ~${q} ms queued`:''}) adds the doc to Lucene’s buffer, appends to the translog${isCl()?' and fsyncs it':''}.`);
+    if(isCl()){const reps=wi.copies[sh].filter(c=>!c.p&&!c.dead&&c.n>=0&&c.st!==ST.U&&N[c.n].up);
+     if(!reps.length){trc(op,'No replica is assigned right now, so the primary acks alone: this doc has one copy until a replica recovers.');ack()}
+     else{let need=reps.length;reps.forEach(rc=>{const rn=N[rc.n];trip(pn,rn,COL.rep,.9,()=>{trc(op,`Replica on ${rn.name} (zone ${ZN[rn.zone]}${rn.zone!==pn.zone?', across zones':', <b>same zone</b>: losing this zone would lose both copies'}) indexes the same doc.`);trip(rn,pn,COL.rep,.6,()=>{if(--need<=0)ack()},op)},op)})}}
+    else{trc(op,`${pn.name} batches the translog with other ops and uploads it to the object store; only then can it ack.`);trip(pn,civP('obj').setX(pn.x),COL.tlog,.9,()=>ack(),op)}
+    function ack(){const ms=2.5+Math.max(0,pn.wu-.7)*40+(isCl()?3.5:28);trip(pn,co||civP('proxy'),COL.ack,.8,()=>trip(co||civP('proxy'),civP('cliW'),COL.ack,.8,()=>{trc(op,`<code>201 created</code> after about ${Math.round(ms)} ms (modelled). Not searchable until the next refresh of shard ${sh}${S.refresh>0?` (refresh_interval ${S.refresh}s)`:' (refresh_interval -1: only a full buffer writes a segment)'}.`);
+     if(pr.luc&&!pr.dead)pr.luc.watch=op;else endTrace(op)},op),op)}},op)};
+  if(ing){trip(co,ing,COL.ingest,.9,()=>{trc(op,`${ing.name} runs the default ingest pipeline (<code>grok</code>, <code>date</code>, <code>set</code>) and forwards the doc to the primary.`);go()},op)}else go()},op)}
+function traceSearch(){
+ const N=S.nodes,m=S.m,q={tr:startTrace('search',`Search logs-* · ${S.range==='recent'?'last 24h':S.range==='month'?'last 30 days':'all time'}`)};
+ const co=isCl()?upOf('coord'):upOf('search');if(!co){trc(q,'No coordinating node is up.');endTrace(q);return}
+ trc(q,`The search app sends <code>GET /logs-*/_search</code>, sorted by <code>@timestamp</code>, ${S.page==='sa'?'with a point in time and <code>search_after</code>':`<code>from: ${fmt(m.K-10)}</code>, <code>size: 10</code>`}, to ${co.name}.`);
+ trip(civP('cliR'),co,COL.query,1,()=>{
+  if(m.bad400){trc(q,`<b>400</b>: <code>Result window is too large, from + size must be less than or equal to: [10000] but was [${fmt(m.K)}]</code>. Use <code>search_after</code>.`);trip(co,civP('cliR'),COL.rej,1,()=>endTrace(q),q);return}
+  trc(q,`<code>logs-*</code> expands to ${fmt(m.targeted)} shards.${m.targeted>128?` That is over <code>pre_filter_shard_size</code> (128), so a <b>can_match</b> round trip prunes ${fmt(m.skipped)} shards whose <code>@timestamp</code> range can’t match (≈${m.cm.toFixed(0)} ms).`:''} ${fmt(m.queried)} shards are actually queried${m.failedShards?`; ${m.failedShards} have no active copy and will count as failed`:''}.`);
+  const hot=N.filter(n=>n.sl>0&&n.up).sort((a,b)=>b.sms-a.sms);const tail=hot[0];const sample=hot.length<=24?hot:[...hot.slice(0,6),...hot.slice(6).sort(()=>Math.random()-.5).slice(0,18)];
+  trc(q,`Query phase on ${fmt(hot.length)} nodes. Each node runs at most 5 shard requests of this search at once (<code>max_concurrent_shard_requests</code>), so a node holding many target shards works through them in waves${m.waves>1?` (about ${m.waves} here)`:''}.${hot.length>24?` Drawing ${sample.length} of them.`:''}`);
+  let left=sample.length;if(!left){endTrace(q);return}
+  sample.forEach(n=>trip(co,n,COL.query,.8,()=>trip(n,co,COL.query,.6+Math.min(1.4,m.K/6000),()=>{if(--left>0)return;
+   if(tail)trc(q,`The slowest node sets the pace: <b>${tail.name}</b> (${groupOf(tail)}, zone ${ZN[tail.zone]}) took ≈${tail.sms.toFixed(0)} ms at ${pct(Math.min(1.5,tail.su))} of its search capacity.${groupOf(tail)==='frozen'?' Frozen shards read from the snapshot repository on cache misses.':''}`);
+   if(m.breaker>0){trc(q,`<b>429</b> <code>circuit_breaking_exception</code>: reducing ${fmt(m.queried)} × ${fmt(m.K)} candidates would push ${co.name} past the parent circuit breaker.`);trip(co,civP('cliR'),COL.rej,1,()=>endTrace(q),q);return}
+   trc(q,`${co.name} reduces ${fmt(m.queried)} × ${fmt(m.K)} candidates to the top 10, ${fmt(512)} shard results at a time (<code>batched_reduce_size</code>); coordinator heap is at ${pct(m.cHeap)}.`);
+   const f=sample.slice(0,3);let fl=f.length;trc(q,`Fetch phase: only the shards that own the final 10 docs load <code>_source</code>.`);
+   f.forEach(n=>trip(co,n,COL.fetch,.7,()=>trip(n,co,COL.fetch,.7,()=>{if(--fl>0)return;trip(co,civP('cliR'),COL.ack,.9,()=>{trc(q,`Response after ≈${Math.round(m.p99*.8+m.p50*.2)} ms (modelled), <code>_shards</code>: total ${fmt(m.targeted)}, skipped ${fmt(m.skipped)}, failed ${fmt(m.failedShards)}.`);endTrace(q)},q)},q),q))},q),q))},q)}
+
+// ---------- city building ----------
+const MAXP=1100,MAXF=6000,MAXT=6000,MAXW=4000;
+const podMesh=new THREE.InstancedMesh(G.pod,new THREE.MeshBasicMaterial({color:0xffffff,fog:false}),MAXP*3);
+const flowMesh=new THREE.InstancedMesh(G.pod,new THREE.MeshBasicMaterial({color:0xffffff,fog:false,transparent:true,opacity:.9}),MAXF);
+const tileMesh=new THREE.InstancedMesh(G.box,new THREE.MeshStandardMaterial({color:0xffffff,roughness:.8}),MAXT);
+const towMesh=new THREE.InstancedMesh(G.box,new THREE.MeshStandardMaterial({color:0xffffff,roughness:.6,emissive:new THREE.Color(0x0a3c44),emissiveIntensity:.35}),MAXW);
+[podMesh,flowMesh,tileMesh,towMesh].forEach(m=>{m.frustumCulled=false;m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);m.setColorAt(0,new THREE.Color(1,1,1));m.count=0;scene.add(m)});
+tileMesh.castShadow=towMesh.castShadow=true;
+const selRing=M(new THREE.TorusGeometry(1,.02,6,72),new THREE.MeshBasicMaterial({color:0x0d6a6e,fog:false}),0,.5,0,1,1,1,false);selRing.rotation.x=Math.PI/2;selRing.visible=false;scene.add(selRing);
+const waveM=[0,1].map(()=>{const w=new THREE.Mesh(G.ring,new THREE.MeshBasicMaterial({color:COL.master,transparent:true,opacity:0,depthWrite:false,side:THREE.DoubleSide,fog:false}));w.rotation.x=-Math.PI/2;w.visible=false;scene.add(w);return w});
+const ground=new THREE.Mesh(new THREE.PlaneGeometry(1,1),mt(0xcdc2a8,{r:1}));ground.rotation.x=-Math.PI/2;ground.receiveShadow=true;scene.add(ground);
+function grp(id){const g=new THREE.Group();g.userData.pick=id;world.add(g);return g}
+function addLabel(id,name,pos,cls){const el=document.createElement('button');el.type='button';el.className='lbl '+(cls||'');el.innerHTML='<b></b><small></small>';el.querySelector('b').textContent=name;el.addEventListener('click',e=>{e.stopPropagation();select(id)});$('#labels').appendChild(el);const L={id,el,pos,sm:el.querySelector('small'),b:el.querySelector('b')};VIS.labels.push(L);return L}
+function buildCity(){
+ if(world){scene.remove(world);world.traverse(o=>{if(o.isInstancedMesh&&o.userData.own&&o.dispose)o.dispose()})}
+ $('#labels').innerHTML='';world=new THREE.Group();scene.add(world);
+ const L=S.L,U=L.U,N=S.nodes;VIS={labels:[],det:[],detail:[],bIdx:{},tileMap:[],cx:0};
+ ground.scale.set(L.r*12,L.r*12,1);ground.position.set(L.cx,0,L.cz);
+ scene.fog.near=L.r*1.3;scene.fog.far=L.r*5;controls.maxDistance=L.r*4.2;camera.far=L.r*14;camera.updateProjectionMatrix();
+ const sc=sun.shadow.camera;sc.left=sc.bottom=-L.r*1.15;sc.right=sc.top=L.r*1.15;sc.near=10;sc.far=L.r*5;sc.updateProjectionMatrix();sun.position.set(L.cx-L.r*1.1,L.r*.9,L.cz+L.r*.6);sun.target.position.set(L.cx,0,L.cz);
+ // trees
+ {const n=Math.min(500,120+Math.round(L.r*.6));const cone=new THREE.InstancedMesh(G.cone,mt(0x6d8c48),n);cone.userData.own=true;let s=11;const r=()=>(s=s*16807%2147483647)/2147483647;const m4=new THREE.Matrix4(),q=new THREE.Quaternion();
+  for(let i=0;i<n;i++){const a=r()*Math.PI*2,d=L.r*(1.18+r()*.6),x=L.cx+Math.cos(a)*d*1.05,z=L.cz+Math.sin(a)*d*.85,h=(5+r()*7)*Math.max(1,U*.8),w=h*.35;m4.compose(V(x,h/2,z),q,V(w,h,w));cone.setMatrixAt(i,m4)}cone.castShadow=true;cone.frustumCulled=false;world.add(cone)}
+ // districts and roads
+ for(const d of L.D){if(!d.n.length)continue;const p=M(G.box,mt(TGROUND[d.g],{r:1}),d.x,.1,d.z,d.w,.2,d.d,false);p.userData.pick='d:'+d.key;world.add(p);
+  addLabel('d:'+d.key,`Zone ${ZN[d.zone]} · ${d.g==='index'?'indexing tier':d.g==='search'?'search tier':d.g}`,V(d.x,3*U,d.z-d.d/2),'dist')}
+ const road=(x1,z1,x2,z2)=>{const dx=x2-x1,dz=z2-z1,len=Math.hypot(dx,dz);const o=M(G.box,mt(0x5c5752,{r:.95}),(x1+x2)/2,.13,(z1+z2)/2,len,.06,3.4*U,false);o.rotation.y=-Math.atan2(dz,dx);world.add(o)};
+ const zs=[...new Set(L.D.map(d=>d.zone))].sort(),gs=[...new Set(L.D.map(d=>d.g))];
+ const xs=zs.map(z=>{const d=L.D.find(e=>e.zone===z);return d.x});const halfW=L.D[0].w/2;
+ for(let i=0;i<xs.length-1;i++){const x=(xs[i]+halfW+xs[i+1]-halfW)/2;road(x,L.civ.coord.z-20*U,x,L.maxZ-8*U)}
+ road(L.minX+20*U,L.civ.coord.z+16*U,L.maxX-20*U,L.civ.coord.z+16*U);
+ gs.forEach((g,i)=>{if(i===gs.length-1)return;const a=L.D.find(d=>d.g===g),b=L.D.find(d=>d.g===gs[i+1]);if(isCl()||i>0)road(L.minX+20*U,(a.z+a.d/2+b.z-b.d/2)/2,L.maxX-20*U,(a.z+a.d/2+b.z-b.d/2)/2)});
+ // node buildings (instanced)
+ const B=N.filter(isBld);VIS.B=B;B.forEach((n,k)=>VIS.bIdx[n.i]=k);
+ const mk=(mat)=>{const m=new THREE.InstancedMesh(G.box,mat,Math.max(1,B.length));m.userData.own=true;m.frustumCulled=false;m.castShadow=true;m.receiveShadow=true;m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);m.setColorAt(0,new THREE.Color(1,1,1));world.add(m);return m};
+ VIS.body=mk(new THREE.MeshStandardMaterial({color:0xffffff,roughness:.85}));VIS.band=mk(new THREE.MeshStandardMaterial({color:0xffffff,roughness:.7}));VIS.roof=mk(new THREE.MeshStandardMaterial({color:0xffffff,roughness:.6,emissive:new THREE.Color(0x221100),emissiveIntensity:.15}));
+ VIS.body.userData.pickB=true;VIS.roof.userData.pickB=true;VIS.band.userData.pickB=true;
+ if(!isCl()){const lots=B.filter(n=>n.kind!=='data');VIS.lot=new THREE.InstancedMesh(G.box,mt(0xb3a690,{r:1}),Math.max(1,lots.length));VIS.lot.userData.own=true;VIS.lot.frustumCulled=false;VIS.lotN=lots;world.add(VIS.lot)}
+ // civic: masters, coordinating, ingest, clients
+ const mg=grp('masters');VIS.m=[];N.filter(n=>n.kind==='master').forEach(n=>{const t=M(G.cyl,mt(0xf1ebe3),n.x,6*U,n.z,1.8*U,12*U,1.8*U);mg.add(t);mg.add(M(G.cyl,mt(0x8a62e4),n.x,11.6*U,n.z,2*U,.6*U,2*U));const cr=M(G.oct,mt(0xcbb8f0),n.x,13.8*U,n.z,1.5*U,1.9*U,1.5*U);mg.add(cr);const h=M(G.tor,mt(COL.master,{e:1}),n.x,13.8*U,n.z,2.8*U,2.8*U,2.8*U,false);h.rotation.x=Math.PI/2;mg.add(h);n.h=14*U;VIS.m.push({n,t,cr,h})});
+ addLabel('masters','Master hill',V(L.civ.masters.x,20*U,L.civ.masters.z));
+ if(isCl()){const cn=N.filter(n=>n.kind==='coord'),inn=N.filter(n=>n.kind==='ingest');
+  const cg=grp('coord');cn.forEach(n=>{cg.add(M(G.cyl,mt(0xe9e1d3),n.x,.35*U,n.z,3.4*U,.7*U,3.4*U));const d=M(G.dome,mt(0xc9def3,{r:.35,m:.15}),n.x,.7*U,n.z,2.6*U,2.6*U,2.6*U);d.userData.pick='n:'+n.i;cg.add(d);n.h=3.4*U});
+  const ig=grp('ingest');inn.forEach(n=>{const b=M(G.box,mt(0xefe7da),n.x,1.6*U,n.z,4*U,3.2*U,3.4*U);b.userData.pick='n:'+n.i;ig.add(b);ig.add(M(G.box,mt(0xee8a2e),n.x,3.3*U,n.z,4.1*U,.4*U,3.5*U));ig.add(M(G.cyl,mt(0xb8a993),n.x+1.2*U,4*U,n.z-.8*U,.35*U,3*U,.35*U));n.h=3.6*U});
+  addLabel('coord','Coordinating nodes',V(L.civ.coord.x,8*U,L.civ.coord.z-6*U));addLabel('ingest','Ingest nodes',V(L.civ.ingest.x,8*U,L.civ.ingest.z-6*U));
+  const r=L.civ.repo,rg=grp('repo');rg.add(M(G.box,mt(0xd3dce4),r.x,3*U,r.z,16*U,6*U,10*U));for(const s of [-1,1]){const p=M(G.box,mt(0x6f8eab),r.x,7.4*U,r.z+s*2.6*U,16.4*U,.4*U,6.2*U);p.rotation.x=s*.55;rg.add(p)}world.add(M(G.box,mt(0x5d9db4,{r:.3,m:.1}),r.x+40*U,.12,r.z,50*U,.1,90*U,false));addLabel('repo','Snapshot repository',V(r.x,12*U,r.z));
+  const t=L.civ.ilm,tg=grp('ilm');tg.add(M(G.box,mt(0xe9e0d0),t.x,9*U,t.z,5*U,18*U,5*U));tg.add(M(G.pyr,mt(0x8a62e4),t.x,19.5*U,t.z,4*U,3*U,4*U));VIS.lamps=[0xdf5636,0xc4863c,0x4f9fd4,0x9a86e0,0x7d7570].map((c,i)=>{const l=M(G.sph,mt(c,{e:.12}),t.x+2.7*U,3*U+i*2.6*U,t.z,.6*U,.6*U,.6*U,false);tg.add(l);return{l,on:mt(c,{e:1.1}),off:mt(c,{e:.12})}});addLabel('ilm','ILM tower',V(t.x,24*U,t.z))}
+ else{const o=L.civ.obj,og=grp('obj');og.add(M(G.box,mt(0xdfe6ec),o.x,3*U,o.z,o.w,6*U,o.d));og.add(M(G.box,mt(0x6f8eab),o.x,5.8*U,o.z,o.w+.6*U,.7*U,o.d+.6*U));og.add(M(G.box,mt(0xbcd9ea,{r:.25,m:.2}),o.x,6.5*U,o.z,o.w-2*U,.5*U,o.d-2*U));addLabel('obj','Object store',V(o.x,12*U,o.z-o.d/2));
+  const p=L.civ.coord,pg=grp('coord');pg.add(M(G.cyl,mt(0xe9e1d3),p.x,.35*U,p.z,10*U,.7*U,10*U));pg.add(M(G.dome,mt(0xc9def3,{r:.35,m:.15}),p.x,.7*U,p.z,6.6*U,6.6*U,6.6*U));addLabel('coord','Proxy',V(p.x,10*U,p.z))}
+ for(const k of ['cliW','cliR']){const c=L.civ[k],g=grp(k),y=22*U,cl=k==='cliW'?0xfff3d6:COL.query;g.add(M(G.hex,mt(0xf6f0e4),c.x,y,c.z,7*U,U,7*U));g.add(M(G.hex,mt(cl,{e:.35}),c.x,y-.75*U,c.z,6.2*U,.5*U,6.2*U,false));g.add(M(G.box,mt(0xe7dfd0),c.x,y+2.3*U,c.z,3.4*U,3.6*U,3.4*U));g.add(M(G.cyl,mt(cl,{op:.16}),c.x,y/2,c.z,.4*U,y,.4*U,false));addLabel(k,k==='cliW'?'Shippers':'Search apps',V(c.x,y+8*U,c.z))}
+ VIS.nodeLbl=[...Array(6)].map(()=>{const l=addLabel('','',V(0,0,0),'node');l.el.style.display='none';return l});
+ home(true);dirty=true}
+
+// ---------- per-frame visuals ----------
+const tm=new THREE.Matrix4(),tq=new THREE.Quaternion(),ts=V(1,1,1),tp=V(0,0,0),tc=new THREE.Color();
+const CB={conc:new THREE.Color(0xefe7da),down:new THREE.Color(0x5f5853),rec:new THREE.Color(0xff6a3d),dark:new THREE.Color(0x2a2522),thr:new THREE.Color(0xe04cff)};
+function heatV(n){switch(S.heat){case'disk':return n.kind==='search'?n.cache/Math.max(1,n.cacheCap):(n.disk-.3)/.65;case'shards':return n.cs.size/Math.max(1,(S.avgCS||1)*2);case'heap':return(n.heap-.25)/.7;case'rec':return(n.recIn+n.recOut)/4;default:return Math.max(n.wu||0,n.su||0)*.9}}
+function updateNodes(){const B=VIS.B,U=S.L.U;let tot=0,k=0;for(const n of B)if(n.active){tot+=n.cs.size;k++}S.avgCS=k?tot/k:1;
+ const pulse=.5+.5*Math.sin(S.t*6);let li=0;
+ B.forEach((n,i)=>{let h;if(!n.active)h=.05;else if(n.kind==='data')h=U*(2.5+9*Math.min(1,n.disk));else if(n.kind==='index')h=U*(3+4*Math.min(1.2,n.wu));else h=U*(3+7*Math.min(1,n.cache/Math.max(1,n.cacheCap)));
+  if(n.active&&n.riseAt>0){h*=Math.min(1,Math.max(.03,(S.t-n.riseAt)/2))}n.h=h;
+  tp.set(n.x,h/2,n.z);ts.set(n.w,h,n.d);tm.compose(tp,tq,ts);VIS.body.setMatrixAt(i,tm);VIS.body.setColorAt(i,n.up?CB.conc:CB.down);
+  tp.y=h-.5*U;ts.set(n.w+.25*U,.8*U,n.d+.25*U);tm.compose(tp,tq,ts);VIS.band.setMatrixAt(i,tm);
+  VIS.band.setColorAt(i,!n.up?CB.dark:(n.recIn+n.recOut)>0?tc.copy(CB.rec).lerp(col(TCOL[groupOf(n)]),pulse*.5):n.throttle?CB.thr:col(TCOL[groupOf(n)]));
+  tp.y=h+.12*U;ts.set(n.w*.96,.24*U,n.d*.96);tm.compose(tp,tq,ts);VIS.roof.setMatrixAt(i,tm);VIS.roof.setColorAt(i,!n.up||!n.active?CB.dark:heatC(heatV(n),tc));
+  if(VIS.lot&&n.kind!=='data'){tp.set(n.x,.15,n.z);ts.set(n.w+1.5*U,n.active?.0001:.3,n.d+1.5*U);tm.compose(tp,tq,ts);VIS.lot.setMatrixAt(li++,tm)}});
+ for(const m of [VIS.body,VIS.band,VIS.roof]){m.instanceMatrix.needsUpdate=true;m.instanceColor.needsUpdate=true}if(VIS.lot)VIS.lot.instanceMatrix.needsUpdate=true}
+function pickDetail(){const U=S.L.U,d=camera.position.distanceTo(controls.target),t=controls.target;VIS.camD=d;
+ if(d>165*U){VIS.detail=[];return}const R=75*U;const c=[];for(const n of VIS.B){if(!n.active)continue;const dd=(n.x-t.x)**2+(n.z-t.z)**2;if(dd<R*R)c.push([dd,n])}c.sort((a,b)=>a[0]-b[0]);VIS.detail=c.slice(0,12).map(x=>x[1])}
+function updateDetail(){const U=S.L.U;let ti=0,wi=0;VIS.tileMap.length=0;
+ for(const n of VIS.detail){const cs=[...n.cs].sort((a,b)=>((b.luc?2:0)+(b.p?1:0))-((a.luc?2:0)+(a.p?1:0))||b.ix.born-a.ix.born);const k=cs.length;if(!k)continue;
+  const cols=Math.max(1,Math.ceil(Math.sqrt(k*n.w/n.d))),rows=Math.ceil(k/cols),cw=n.w*.9/cols,cd=n.d*.9/rows,sz=Math.min(cw,cd)*.82;
+  cs.forEach((c,j)=>{if(ti>=MAXT)return;const x=n.x-n.w*.45+((j%cols)+.5)*cw,z=n.z-n.d*.45+(Math.floor(j/cols)+.5)*cd;
+   const g=c.ix.sz[c.sh],h=c.luc?sz*.2:sz*(.12+.5*Math.sqrt(Math.min(1,g/K.roll)));
+   tp.set(x,n.h+.24*U+h/2,z);ts.set(sz,h,sz);tm.compose(tp,tq,ts);tileMesh.setMatrixAt(ti,tm);
+   const colr=c.st===ST.I||c.st===ST.R?0xf07a3a:c.kind==='search'?0x5f86c7:c.luc?(c.p?0x0f6b6e:0x8fb1a6):c.ix.tenant?0xd9a0b8:({hot:0x7b9a8f,warm:0xcfa56d,cold:0x8db6d6,frozen:0xb5a7ea}[c.ix.tier]);
+   tileMesh.setColorAt(ti,col(colr));VIS.tileMap[ti]=c;ti++;
+   if(c.luc&&sz>.7*U&&wi<MAXW-9){const segs=[...c.luc.segs].sort((a,b)=>b-a).slice(0,9);const s3=sz/3;segs.forEach((s,q)=>{const hh=sz*(.12+.75*Math.sqrt(Math.min(1,s/K.maxSeg)));tp.set(x-sz/3+(q%3)*s3,n.h+.24*U+h+hh/2,z-sz/3+Math.floor(q/3)*s3);ts.set(s3*.7,hh,s3*.7);tm.compose(tp,tq,ts);towMesh.setMatrixAt(wi,tm);towMesh.setColorAt(wi,col(c.luc.merging>0&&s<K.elig?COL.merge:COL.seg));wi++})}})}
+ tileMesh.count=ti;towMesh.count=wi;tileMesh.instanceMatrix.needsUpdate=towMesh.instanceMatrix.needsUpdate=true;if(tileMesh.instanceColor)tileMesh.instanceColor.needsUpdate=true;if(towMesh.instanceColor)towMesh.instanceColor.needsUpdate=true;
+ VIS.nodeLbl.forEach((l,i)=>{const n=VIS.detail[i];if(!n){l.el.style.display='none';l.id='';return}l.id='n:'+n.i;l.pos.set(n.x,n.h+2*U,n.z-n.d/2);if(l.b.textContent!==n.name)l.b.textContent=n.name;l.el.classList.toggle('down',!n.up)})}
+function drawPods(){let k=0;const n=Math.min(S.trips.length,MAXP);for(let i=0;i<n;i++){const tr=S.trips[i];for(let g=0;g<3;g++){const t=Math.max(0,tr.t-g*.028),u=1-t;tp.set(u*u*tr.p0.x+2*u*t*tr.p1.x+t*t*tr.p2.x,u*u*tr.p0.y+2*u*t*tr.p1.y+t*t*tr.p2.y,u*u*tr.p0.z+2*u*t*tr.p1.z+t*t*tr.p2.z);const sc=tr.size*(g?(g===1?.62:.38):1);ts.set(sc,sc,sc);tm.compose(tp,tq,ts);podMesh.setMatrixAt(k,tm);podMesh.setColorAt(k,tr.c);k++}}
+ podMesh.count=k;podMesh.instanceMatrix.needsUpdate=true;if(podMesh.instanceColor)podMesh.instanceColor.needsUpdate=true}
+const fA=V(0,0,0),fB=V(0,0,0);
+function drawFlows(){const U=S.L.U,sz=Math.max(.9*U,(VIS.camD||300)*.0042);let k=0;
+ for(const f of S.flows){const len=f.a.distanceTo(f.b);if(len<1)continue;const cnt=Math.min(40,Math.round(2+11*Math.log2(1+3*f.v)));const ph=(S.t*30*U/len)%1;const cy=4*U+len*.12;
+  for(let i=0;i<cnt&&k<MAXF;i++){const t=(ph+i/cnt)%1,u=1-t,mx=(f.a.x+f.b.x)/2,my=(f.a.y+f.b.y)/2+cy,mz=(f.a.z+f.b.z)/2;tp.set(u*u*f.a.x+2*u*t*mx+t*t*f.b.x,u*u*f.a.y+2*u*t*my+t*t*f.b.y,u*u*f.a.z+2*u*t*mz+t*t*f.b.z);const s=sz*(.7+.3*Math.min(1,f.v));ts.set(s,s,s);tm.compose(tp,tq,ts);flowMesh.setMatrixAt(k,tm);flowMesh.setColorAt(k,col(f.c));k++}}
+ flowMesh.count=k;flowMesh.instanceMatrix.needsUpdate=true;if(flowMesh.instanceColor)flowMesh.instanceColor.needsUpdate=true}
+function drawMisc(){const U=S.L.U;
+ VIS.m.forEach(x=>{const on=S.nodes[S.master]===x.n;x.h.visible=on;x.h.rotation.z=S.t*1.5;x.cr.material=on?mt(COL.master,{e:.9}):mt(0xcbb8f0);x.t.material=x.n.up?mt(0xf1ebe3):mt(0x5f5853)});
+ const mc=S.L.civ.masters;waveM.forEach((w,i)=>{const wv=S.waves[S.waves.length-1-i];if(!wv){w.visible=false;return}const a=(S.t-wv.t)/Math.max(.2,wv.dur);if(a>1||a<0){w.visible=false;return}w.visible=true;const r=4*U+a*S.L.r*1.25;w.scale.set(r,r,r);w.position.set(mc.x,1.2,mc.z);w.material.opacity=.7*(1-a)});
+ if(VIS.lamps){const ks=['hot','warm','cold','frozen','del'];VIS.lamps.forEach((l,i)=>{const f=S.flash[ks[i]];l.l.material=f!=null&&S.t-f<2.5?l.on:l.off})}
+ if(sel){const c=centerOf(sel);if(c){selRing.visible=true;selRing.position.set(c.x,.6,c.z);selRing.scale.set(c.r,c.r,40);selRing.rotation.z=S.t}else selRing.visible=false}else selRing.visible=false}
+function centerOf(id){const U=S.L.U;if(id.startsWith('n:')){const n=S.nodes[+id.slice(2)];return n?{x:n.x,y:n.h||5,z:n.z,r:Math.max(n.w,n.d)*.85}:null}
+ if(id.startsWith('d:')){const d=S.L.D.find(x=>x.key===id.slice(2));return d?{x:d.x,y:4,z:d.z,r:Math.max(d.w,d.d)*.6}:null}
+ if(id.startsWith('c:')){const c=S.byId.get(+id.slice(2));if(!c||c.n<0)return null;const n=S.nodes[c.n];return{x:n.x,y:n.h,z:n.z,r:Math.max(n.w,n.d)*.85}}
+ const c=S.L.civ[id==='masters'?'masters':id];return c?{x:c.x,y:6*U,z:c.z,r:(id==='obj'?c.w*.55:14*U)}:null}
+const pv=V(0,0,0);
+function labelsUpdate(){const W=stage.clientWidth,H=stage.clientHeight;for(const L of VIS.labels){if(!L.id){continue}pv.copy(L.pos).project(camera);if(pv.z>1||pv.x<-1.1||pv.x>1.1||pv.y<-1.1||pv.y>1.1){L.el.style.display='none';continue}L.el.style.display='';L.el.style.transform=`translate(${((pv.x*.5+.5)*W).toFixed(1)}px,${((-pv.y*.5+.5)*H).toFixed(1)}px) translate(-50%,calc(-100% - 6px))`}}
+
+// ---------- topology panel ----------
+const TF={classic:[['zones','Zones',1,3],['aware','Awareness',['off','on','forced']],['hot','Hot nodes',0,900],['warm','Warm nodes',0,600],['cold','Cold nodes',0,400],['frozen','Frozen nodes',0,200],['coord','Coordinating',1,48],['ingest','Ingest',1,40],['streams','Data streams',1,120],['P','Primaries per index',1,48]],
+ stateless:[['zones','Zones',1,3],['idx','Indexing nodes',1,600],['srch','Search nodes',1,900],['idxMax','Indexing max',1,900],['srchMax','Search max',1,1200],['streams','Data streams',1,120],['P','Primaries per index',1,48]]};
+function renderTopo(){const sel=$('#kPreset');sel.innerHTML=Object.entries(PRESETS[S.mode]).map(([k,p])=>`<option value="${k}">${p.label}</option>`).join('')+(S.key==='custom'?'<option value="custom">Custom</option>':'');sel.value=S.key;
+ $('#topoForm').innerHTML=TF[S.mode].map(([k,l,a,b])=>Array.isArray(a)?`<label>${l}<select id="tf_${k}">${a.map(v=>`<option ${S.cfg[k]===v?'selected':''}>${v}</option>`).join('')}</select></label>`:`<label>${l}<input id="tf_${k}" type="number" inputmode="numeric" min="${a}" max="${b}" value="${S.cfg[k]}"></label>`).join('');topoSum()}
+function topoSum(){const n=S.nodes.filter(x=>x.active).length;let ix=0,c=0;for(const x of S.ix)if(!x.dead)ix++;for(const x of S.copies)if(!x.dead)c++;$('#topoSum').textContent=`${fmt(n)} nodes · ${S.cfg.zones} zone${S.cfg.zones>1?'s':''} · ${fmt(ix)} indices · ${fmt(c)} shard copies · cluster state ${S.stateMB.toFixed(S.stateMB<10?1:0)} MB`}
+$('#kPreset').addEventListener('change',e=>{if(e.target.value!=='custom')setTopo(S.mode,e.target.value)});
+$('#bApply').addEventListener('click',()=>{const cfg=Object.assign({},S.key==='custom'?S.cfg:PRESETS[S.mode][S.key]);for(const [k,,a,b] of TF[S.mode]){const el=$('#tf_'+k);if(!el)continue;if(Array.isArray(a))cfg[k]=el.value;else cfg[k]=Math.max(a,Math.min(b,Math.round(+el.value||a)))}
+ if(S.mode==='classic'){cfg.hot=Math.max(1,cfg.hot);const tot=cfg.hot+cfg.warm+cfg.cold+cfg.frozen+cfg.coord+cfg.ingest;if(tot>1600){log('That is more than 1,600 nodes; trimming the hot tier.','warn');cfg.hot=Math.max(1,cfg.hot-(tot-1600))}}
+ else{cfg.idxMax=Math.max(cfg.idx,cfg.idxMax);cfg.srchMax=Math.max(cfg.srch,cfg.srchMax)}
+ setTopo(S.mode,'custom',cfg)});
+function setTopo(mode,key,cfg){const sp=S?S.speed:1;fresh(mode,key,cfg);buildCity();renderTopo();renderScen();syncKnobs();setSpeed(sp>1?1:sp);closeInsp();$('#tour').hidden=true;
+ $('#mClassic').classList.toggle('on',mode==='classic');$('#mStateless').classList.toggle('on',mode!=='classic');$('#mClassic').setAttribute('aria-pressed',mode==='classic');$('#mStateless').setAttribute('aria-pressed',mode!=='classic')}
+
+// ---------- scenarios ----------
+const SCEN={
+ classic:[
+  {h:'Lose a zone',p:'Kill zone C. Its primaries’ replicas in other zones are promoted at once, then every lost replica waits out delayed allocation and is rebuilt by peer recovery, two per node at a time and 40 MB/s per node. With awareness off, some shards had both copies in zone C: red. Forced awareness with two zones leaves replicas unassigned instead of piling them into one zone.',b:[['zone','Kill zone C','warn'],['node','Kill one hot node','warn'],['master','Kill elected master','warn'],['restore','Restore all'],['aw-off','Rebuild with awareness off'],['aw-on','Awareness on']],live:'lz'},
+  {h:'Indexing surge',p:'Triple the ingest. Hot nodes past their capacity reject with 429, merges fall behind and some throttle indexing. More nodes or fewer replicas while ingesting are the levers.',b:[['surge','Start surge','warn'],['calm','Stop']],live:'ls'},
+  {h:'Search fan-out',p:'A query on logs-* targets every backing index. Over 128 shards a can_match round trip prunes by @timestamp, but widening the range to 30 days or all time multiplies the shards queried, the waves per node, and the slowest node sets the latency. Deep from/size multiplies it again.',b:[['r24','Last 24h'],['r30','Last 30 days','warn'],['rall','All time','warn'],['p500','Page 500','warn'],['p1001','Page 1,001','warn'],['psa','search_after'],['tenant','Skew one stream','warn'],['even','Even routing']],live:'lf'},
+  {h:'Oversharding',p:'Create tenant indices with 5 primaries each. Every shard costs heap on its node and bytes in the cluster state, and each index creation is a master task: watch the queue, the state size and the publication time grow until cluster.max_shards_per_node refuses more.',b:[['t500','+500 tenant indices','warn'],['tdel','Delete tenant indices']],live:'lo'},
+  {h:'Disk and ILM',p:'Fill one hot node’s disk: past 85% nothing new lands there, past 90% shards move away, at 95% every index with a shard there turns read-only. Roll every stream over to watch ILM push indices down the tiers to frozen.',b:[['fill','Fill a hot node','warn'],['free','Free it'],['roll','Roll over all streams']],live:'ld'}],
+ stateless:[
+  {h:'Lose a zone',p:'Kill zone C. Indexing shards move to surviving indexing nodes and rebuild from the object store, with no replica to promote and no peer copy. Search shards reopen elsewhere with cold caches. The autoscaler then adds nodes in the surviving zones.',b:[['zone','Kill zone C','warn'],['inode','Kill one indexing node','warn'],['master','Kill elected master','warn'],['restore','Restore all']],live:'lz'},
+  {h:'Indexing surge',p:'Triple the ingest. Rejections climb until the autoscaler adds indexing nodes; shards then move to them through the object store, many at a time.',b:[['surge','Start surge','warn'],['calm','Stop']],live:'ls'},
+  {h:'Search fan-out',p:'The same can_match pruning and per-node waves apply on the search tier; older data also tends to be colder in cache.',b:[['r24','Last 24h'],['r30','Last 30 days','warn'],['rall','All time','warn'],['p500','Page 500','warn'],['p1001','Page 1,001','warn'],['psa','search_after']],live:'lf'},
+  {h:'Cache pressure',p:'Local disk is a cache here. Shrink it and the hit ratio drops, object-store reads and latency climb, and the autoscaler adds search nodes.',b:[['cshrink','Shrink caches','warn'],['cadd','Add search nodes'],['creset','Restore caches']],live:'lc'}]};
+const ACT={
+ zone:()=>killZone(Math.min(2,S.cfg.zones-1)),node:()=>{const n=S.nodes.find(n=>n.kind==='data'&&n.tier==='hot'&&n.up);if(n){killNode(n);log(`${n.name} stopped responding`,'bad');select('n:'+n.i);focus('n:'+n.i)}},
+ inode:()=>{const n=S.nodes.find(n=>n.kind==='index'&&n.up&&n.active);if(n){killNode(n);log(`${n.name} stopped responding`,'bad');select('n:'+n.i)}},
+ master:()=>{if(S.master>=0)killNode(S.nodes[S.master])},restore:restoreAll,
+ 'aw-off':()=>{setTopo('classic','custom',Object.assign({},S.cfg,{aware:'off'}));log('Rebuilt with allocation awareness off: some shards now keep both copies in the same zone.','warn')},
+ 'aw-on':()=>{setTopo('classic','custom',Object.assign({},S.cfg,{aware:'on'}))},
+ surge:()=>{S.surge=true;log('ingest surge: 3× the usual rate','warn')},calm:()=>{S.surge=false;log('surge over','good')},
+ r24:()=>{S.range='recent';syncKnobs()},r30:()=>{S.range='month';syncKnobs()},rall:()=>{S.range='all';syncKnobs()},
+ p500:()=>{S.page='500';syncKnobs()},p1001:()=>{S.page='1001';syncKnobs()},psa:()=>{S.page='sa';syncKnobs()},
+ tenant:()=>{S.route='tenant';syncKnobs();log(`routing ${S.streams[0].name} by tenant: 80% of its docs hash to shard 0`,'warn')},even:()=>{S.route='id';syncKnobs()},
+ t500:()=>tenantBurst(500),tdel:tenantDrop,
+ fill:()=>{const n=S.nodes.find(n=>n.kind==='data'&&n.tier==='hot'&&n.up&&n.cs.size);if(!n)return;S.fillNode=n.i;log(`heap dumps and logs start filling ${n.name}’s data volume`,'warn');select('n:'+n.i);focus('n:'+n.i)},
+ free:()=>{const n=S.nodes[S.fillNode];if(n){n.extra=0;log(`${n.name}’s volume cleaned`,'good')}S.fillNode=-1},
+ roll:()=>{S.forceRoll=true;log('POST <stream>/_rollover on every stream; ILM moves the oldest indices down a tier','')},
+ cshrink:()=>{S.nodes.forEach(n=>{if(n.kind==='search')n.cacheCap=Math.max(4,Math.round(n.cacheCap*.12))});S.range='month';syncKnobs();log('search caches shrunk to about 12%, and the search app now asks for the last 30 days','warn')},
+ cadd:()=>scaleTier('search',Math.max(1,Math.ceil(S.nodes.filter(n=>n.kind==='search'&&n.active).length*.2))),
+ creset:()=>{const c=S.cap.search||300;S.nodes.forEach(n=>{if(n.kind==='search')n.cacheCap=Math.max(60,Math.round(c*.55))});log('search caches restored','good')}};
+function renderScen(){$('#scen').innerHTML=SCEN[S.mode].map(s=>`<div class="card"><h3>${s.h}</h3><p>${s.p}</p><div class="row">${s.b.map(([a,t,c])=>`<button class="btn sm ${c||''}" type="button" data-act="${a}">${t}</button>`).join('')}</div><div class="live" id="${s.live}"></div></div>`).join('')}
+$('#scen').addEventListener('click',e=>{const b=e.target.closest('[data-act]');if(b&&ACT[b.dataset.act]){ACT[b.dataset.act]();dirty=true}});
+const LEG=[['Bulk writes',COL.write],['Ingest',COL.ingest],['Replication',COL.rep],['Acks',COL.ack],['Rejections',COL.rej],['Query phase',COL.query],['Fetch phase',COL.fetch],['Cluster state',COL.master],['Recovery',COL.recov],['ILM, rebalance move',COL.move],['Translog upload',COL.tlog],['Segments, commits',COL.seg],['Object-store reads',COL.obj]];
+const LEG2=[['Hot tier band',TCOL.hot],['Warm tier band',TCOL.warm],['Cold tier band',TCOL.cold],['Frozen tier band',TCOL.frozen],['Search tier band',TCOL.search],['Recovering (band)',COL.recov],['Write-index primary tile',0x0f6b6e],['Write-index replica tile',0x8fb1a6],['Read-only tile (by tier)',0x7b9a8f],['Recovering tile',0xf07a3a],['Segment tower',COL.seg],['Merging',COL.merge]];
+const hex=h=>'#'+h.toString(16).padStart(6,'0');
+$('#legend').innerHTML=LEG.map(([t,c])=>`<span><i style="background:${hex(c)}"></i>${t}</span>`).join('');
+$('#legend2').innerHTML=LEG2.map(([t,c])=>`<span><i style="background:${hex(c)}"></i>${t}</span>`).join('');
+function syncKnobs(){$('#kIn').value=S.mulW;$('#kQs').value=S.mulQ;$('#oIn').textContent=kfmt(S.cfg.rate*S.mulW)+' docs/s';$('#oQs').textContent=(S.cfg.q*S.mulQ).toFixed(0)+'/s';$('#kRange').value=S.range;$('#kPage').value=S.page;$('#kRoute').value=S.route;$('#kRef').value=String(S.refresh);$('#kHeat').value=S.heat}
+$('#kIn').addEventListener('input',e=>{S.mulW=+e.target.value;syncKnobs()});$('#kQs').addEventListener('input',e=>{S.mulQ=+e.target.value;syncKnobs()});
+$('#kRange').addEventListener('change',e=>{S.range=e.target.value});$('#kPage').addEventListener('change',e=>{S.page=e.target.value});$('#kRoute').addEventListener('change',e=>{S.route=e.target.value});
+$('#kRef').addEventListener('change',e=>{S.refresh=+e.target.value;log(`index.refresh_interval: ${S.refresh>0?S.refresh+'s':'-1'} on all write indices`,'')});$('#kHeat').addEventListener('change',e=>{S.heat=e.target.value});
+
+// ---------- inspector ----------
+const row=(k,v)=>`<tr><td>${k}</td><td>${v}</td></tr>`;
+const tierTxt={hot:'Takes all writes for current indices and serves recent searches. Fast disks.',warm:'Holds read-only indices that ILM moved here after rollover, force-merged to one segment per shard.',cold:'Older read-only indices on dense, cheaper storage; still has replicas here.',frozen:'Searchable snapshots: the data lives in the snapshot repository and nodes keep only a local cache, so there are no replicas and searches that miss the cache read from the repository.',index:'Indexing nodes hold the only writable copy of each shard and upload translog and segments to the object store.',search:'Search nodes hold search shards that read from the object store through a block cache.'};
+function nodeStats(list){let up=0,cs=0,dk=0,dmax=0,wu=0,su=0,rec=0;for(const n of list){if(!n.active)continue;if(n.up)up++;cs+=n.cs.size;dk+=n.disk;dmax=Math.max(dmax,n.disk);wu=Math.max(wu,n.wu||0);su=Math.max(su,n.su||0);rec+=n.recIn}const a=list.filter(n=>n.active).length||1;return{up,all:list.filter(n=>n.active).length,cs,dk:dk/a,dmax,wu,su,rec}}
+function info(id){const N=S.nodes,m=S.m,cl=isCl();
+ if(id.startsWith('n:')){const n=N[+id.slice(2)];if(!n)return{t:'Gone'};const g=n.kind==='data'?n.tier:n.kind;
+  const base=[['state',n.up?(n.left?'rejoining':'up'):(n.left?'left the cluster':'not responding')],['zone',ZN[n.zone]]];
+  if(n.kind==='master')return{t:n.name,sub:'Master-eligible node',what:`<p>${S.master===n.i?'The elected master for term '+S.term+'.':'Standing by; it votes in elections and accepts publications.'} See Master hill for the cluster state.</p>`,live:base,acts:[[n.up?'Kill this node':'Restart',()=>n.up?killNode(n):restoreAll()]]};
+  if(n.kind==='coord')return{t:n.name,sub:'Coordinating-only node · node.roles: []',what:'<p>Receives client requests, fans searches out to shard copies, reduces their results and runs the fetch phase. Holds no data.</p>',live:[...base,['heap',pct(n.heap)]],acts:[[n.up?'Kill this node':'Restart',()=>n.up?killNode(n):restoreAll()]]};
+  if(n.kind==='ingest')return{t:n.name,sub:'Ingest node · node.roles: [ingest]',what:'<p>Runs ingest pipelines (<code>grok</code>, <code>date</code>, <code>set</code>) on every document before it is routed to a primary shard.</p>',live:base,acts:[[n.up?'Kill this node':'Restart',()=>n.up?killNode(n):restoreAll()]]};
+  if(!n.active)return{t:n.name,sub:'Empty lot',what:'<p>The autoscaler starts a node here when its tier stays under pressure.</p>',live:[]};
+  const wc=[...n.cs].filter(c=>c.luc).length,pr=[...n.cs].filter(c=>c.p).length;
+  return{t:n.name,sub:`${g==='index'?'Indexing':g==='search'?'Search':g[0].toUpperCase()+g.slice(1)+' data'} node · zone ${ZN[n.zone]}`,what:`<p>${tierTxt[g]} Its roof shows one tile per shard copy when you zoom in.</p>`,
+   live:[...base,['shard copies',`${n.cs.size} (${pr} primary, ${wc} being written)`],[n.kind==='search'?'cache':'disk',n.kind==='search'?`${gb(n.cache)} of ${gb(n.cacheCap)}`:`${gb(n.used)} of ${gb(n.cap)} (${pct(n.disk)})`],['heap',pct(n.heap)],['write load',n.kind==='search'?'–':`${kfmt(n.wl)} docs/s · ${pct(n.wu)} of capacity`],['search load',`${fmt(n.sl)} shard requests/s · ${pct(n.su||0)}`],['recoveries in / out',`${n.recIn} / ${n.recOut}`]].concat(n.kind==='search'?[['cache hit ratio',pct(n.hit)]]:[]),
+   set:cl?[['cluster.routing.allocation.node_concurrent_recoveries','2 in, 2 out'],['indices.recovery.max_bytes_per_sec','40mb per node (hot/warm default)'],['thread_pool.write / search','sized by CPUs; capacity here is a round number'],['cluster.max_shards_per_node','1000 (frozen: 3000)']]:[],
+   note:'Building height is disk (search: cache) used; capacities are illustrative.',acts:[[n.up?'Kill this node':'Restart',()=>n.up?killNode(n):restoreAll()],['Kill zone '+ZN[n.zone],()=>killZone(n.zone)]]}}
+ if(id.startsWith('d:')){const d=S.L.D.find(x=>x.key===id.slice(2));if(!d)return{t:'Gone'};const st=nodeStats(d.n);
+  return{t:`Zone ${ZN[d.zone]} · ${d.g==='index'?'indexing tier':d.g==='search'?'search tier':d.g+' tier'}`,sub:`${st.all} nodes`,what:`<p>${tierTxt[d.g]}</p>`,live:[['nodes up',`${st.up} of ${st.all}`],['shard copies',fmt(st.cs)],[d.g==='search'?'avg cache':'avg / max disk',d.g==='search'?'–':`${pct(st.dk)} / ${pct(st.dmax)}`],['busiest node: write / search',`${pct(st.wu)} / ${pct(st.su)}`],['recoveries landing here',st.rec]],acts:[['Kill zone '+ZN[d.zone],()=>killZone(d.zone)]]}}
+ if(id.startsWith('c:')){const c=S.byId.get(+id.slice(2));if(!c||c.dead)return{t:'Gone',what:'<p>This shard copy no longer exists.</p>'};const n=c.n>=0?N[c.n]:null,L=c.luc;
+  const stn=['STARTED','INITIALIZING','RELOCATING','UNASSIGNED'][c.st];
+  let luc='';if(L){const sg=[...L.segs].sort((a,b)=>b-a).slice(0,24),mx=Math.max(K.maxSeg,...sg);luc=`<h4>Inside this Lucene index</h4><div class="luc"><span>buffer</span><i><b style="width:${Math.min(100,L.buf/2.4*100)}%;background:#ff6b9e"></b></i><span>${(L.buf*1000).toFixed(0)} MB</span><span>translog</span><i><b style="width:${Math.min(100,L.tlog/(cl?K.flush:2)*100)}%;background:#ffae12"></b></i><span>${L.tlog.toFixed(1)}${cl?' / 10':''} GB</span></div><div class="segs">${sg.map(s=>`<i class="${L.merging>0&&s<K.elig?'m':''}" style="height:${Math.max(6,Math.sqrt(s/mx)*100)}%"></i>`).join('')}</div><p class="sub">${L.segs.length} segments; refreshes add small ones every ${S.refresh>0?S.refresh+'s':'buffer fill'}, merges fold about ten into one (max 5 GB). ${cl?`Flushes so far: ${L.flushes}.`:'Each refresh is uploaded to the object store as a commit.'}</p>`}
+  return{t:`${c.kind==='search'?'S':c.p?'P':'R'}${c.sh} · ${c.ix.name}`,sub:`${c.kind==='search'?'Search shard':c.kind==='index'?'Indexing shard':c.p?'Primary shard copy':'Replica shard copy'} on ${n?n.name:'no node'}`,
+   what:L?'':`<p>${c.ix.tenant?'A tenant index: tiny, but it still costs a shard’s worth of heap and cluster-state bytes.':'Read-only: no buffer, translog or merges any more.'}</p>`,live:[['state',stn+(c.rt&&c.st!==ST.S&&c.st!==ST.U?` (${c.rt})`:'')],['tier',c.ix.tier],['size',gb(c.ix.sz[c.sh])],['write rate',L?kfmt(c.ix.rate[c.sh])+' docs/s':'–']],extra:luc,set:[['index.refresh_interval',S.refresh>0?S.refresh+'s':'-1'],['index.number_of_replicas',String(c.ix.R)]]}}
+ switch(id){
+  case'masters':{const by={};S.q.forEach(t=>by[t.type]=(by[t.type]||0)+1);return{t:'Master hill',sub:'3 master-eligible nodes',what:`<p>The elected master owns the cluster state and is the only node that changes it. Every change, from a shard starting to an index being created, waits in its task queue; tasks of one type are batched and published to all ${fmt(S.nodes.filter(n=>n.up&&n.active).length)} nodes, sending diffs and committing once a majority of master-eligible nodes accept. Publication time grows with node count and state size, so on a big cluster a recovery storm or a burst of index creations backs the queue up. The violet ring is one publication crossing the city.</p>`,
+   live:[['elected',S.master>=0?S.nodes[S.master].name:'none'],['term',S.term],['cluster state version',fmt(S.csv)],['cluster state size',S.stateMB.toFixed(S.stateMB<10?1:0)+' MB'],['last publication',`${S.pubDur.toFixed(2)} s, ${S.lastBatch||0} × ${S.lastType||'–'}`],['queued tasks',fmt(S.q.length)]].concat(Object.entries(by).map(([k,v])=>['  '+k,fmt(v)])),
+   set:[['cluster.publish.timeout','30s'],['cluster.fault_detection.follower_check.interval','1s, 3 retries'],['cluster.max_shards_per_node','1000 per non-frozen data node']],note:'Publication times are scaled with the 60× clock.',acts:[['Kill elected master',()=>{if(S.master>=0)killNode(S.nodes[S.master])}]]}}
+  case'coord':return cl?{t:'Coordinating nodes',sub:`${S.nodes.filter(n=>n.kind==='coord').length} nodes · node.roles: []`,what:'<p>Clients talk to these. For a search over logs-* they expand the pattern, run can_match, send the query phase to one copy of every remaining shard, reduce, then fetch. Their heap is what a deep from/size or a huge fan-out eats.</p>',live:[['heap (each)',pct(m.cHeap)],['searches/s',fmt(m.Q)],['parent breaker trips',m.breaker?pct(m.breaker)+' of searches':'none']],set:[['indices.breaker.total.limit','95% (real memory)'],['batched_reduce_size','512'],['pre_filter_shard_size','128'],['max_concurrent_shard_requests','5 per node']]}
+   :{t:'Proxy',sub:'Routes requests to the right tier',what:'<p>Writes go to the indexing tier, searches to the search tier, where the receiving node coordinates.</p>',live:[['searches/s',fmt(m.Q)],['docs/s',kfmt(m.R)]]};
+  case'ingest':return{t:'Ingest nodes',sub:`${S.nodes.filter(n=>n.kind==='ingest').length} nodes`,what:'<p>Run the default pipeline on every bulk before documents are routed to their primaries.</p>',live:[['docs/s',kfmt(m.R)]]};
+  case'cliW':return{t:'Shippers',sub:'Clients that write',what:'<p>Send <code>_bulk</code> requests. A 429 means back off and retry; the cluster doesn’t retry for them.</p>',live:[['offered',kfmt(m.R)+' docs/s'],['acked',kfmt(m.ack)+' docs/s'],['429s',m.rejW.toFixed(1)+' bulks/s'],['waiting for a primary',kfmt(m.unavail)+' docs/s']]};
+  case'cliR':return{t:'Search apps',sub:'Clients that search logs-*',what:'<p>Query the last 24 hours by default; change range and paging under Load.</p>',live:[['searches/s',fmt(m.Q)],['p50 / p99',`${Math.round(m.p50)} / ${Math.round(m.p99)} ms`],['shards per search',`${fmt(m.queried)} queried of ${fmt(m.targeted)}`]]};
+  case'repo':return{t:'Snapshot repository',sub:'S3, GCS or Azure Blob',what:'<p>ILM snapshots cold indices here, then mounts them on the frozen tier as partially cached searchable snapshots. A frozen shard lost with its node is simply mounted again elsewhere.</p>',live:[['frozen indices',fmt(S.ix.filter(x=>!x.dead&&x.tier==='frozen').length)]]};
+  case'ilm':return{t:'ILM tower',sub:'Index lifecycle management',what:`<p>Each data stream rolls over at 50 GB per primary. After rollover ILM keeps ${S.cfg.hh} indices hot, then moves them to warm (${S.cfg.hw}), cold (${S.cfg.hc}), frozen (${S.cfg.hf}) and deletes them. Every move is a relocation that competes for the same recovery slots as a node failure.</p>`,live:[['rollovers this run',fmt(S.rolls||0)],['copies waiting to move tier',fmt(S.misplaced.size)]],set:[['hot.rollover','max_primary_shard_size: 50gb'],['indices.lifecycle.poll_interval','10m']]};
+  case'obj':return{t:'Object store',sub:'The source of truth',what:'<p>Holds every commit, the translog and the cluster state. A lost indexing shard is rebuilt from here; a search shard reads from here through its cache. No replica shards are needed for durability.</p>',live:[['cache misses',fmt(m.gets)+' shard reads/s'],['search hit ratio',pct(m.hit)]]}}
+ return{t:id}}
+let inspActs=[];
+function renderInsp(){const ib=$('#ib');
+ if(view==='trace'&&S.trace){const T=S.trace;ib.innerHTML=`<h2>${T.title}</h2><p class="sub">Followed step by step, playback slowed. <span class="tag ${T.done?'':'run'}">${T.done?'done':'running'}</span></p><ol class="steps">${T.steps.map(s=>`<li>${s}</li>`).join('')}</ol>`;return}
+ if(view!=='sel'||!sel)return;const I=info(sel);inspActs=I.acts||[];
+ ib.innerHTML=`<h2>${I.t}</h2><p class="sub">${I.sub||''}</p>${I.what||''}${I.live&&I.live.length?`<h4>Live</h4><table class="tbl">${I.live.map(r=>row(r[0],r[1])).join('')}</table>`:''}${I.extra||''}${I.set&&I.set.length?`<h4>Settings and defaults</h4><table class="tbl set">${I.set.map(r=>row(r[0],r[1])).join('')}</table>`:''}<div class="row" style="margin-top:10px">${inspActs.map((a,i)=>`<button class="btn sm warn" type="button" data-ia="${i}">${a[0]}</button>`).join('')}<button class="btn sm" type="button" data-fly>Fly here</button></div>${I.note?`<div class="note">Model: ${I.note}</div>`:''}`}
+$('#ib').addEventListener('click',e=>{const a=e.target.closest('[data-ia]');if(a&&inspActs[+a.dataset.ia]){inspActs[+a.dataset.ia][1]();dirty=true}if(e.target.closest('[data-fly]')&&sel)focus(sel)});
+function showView(v){view=v;$('#insp').hidden=false;dirty=true;renderInsp()}
+function select(id){if(!id)return;sel=id;showView('sel')}
+function closeInsp(){view=null;sel=null;$('#insp').hidden=true}
+$('#bClose').addEventListener('click',closeInsp);
+
+// ---------- camera ----------
+let camA=null;
+function flyTo(p,t,dur){camA={p0:camera.position.clone(),t0:controls.target.clone(),p1:p,t1:t,k:0,d:dur||1.2}}
+function home(now){const L=S.L,w=stage.clientWidth>900?L.r*.14:0,t=V(L.cx-w,0,L.cz+L.r*.12),p=t.clone().add(V(L.r*.3,L.r*1.12,L.r*1.32));if(now){camera.position.copy(p);controls.target.copy(t);camA=null}else flyTo(p,t)}
+function overview(){const L=S.L;flyTo(V(L.cx+.1,L.r*2.4,L.cz+L.r*.1),V(L.cx,0,L.cz))}
+function focus(id,far){const c=centerOf(id);if(!c)return;const U=S.L.U,k=(far||1)*(id.startsWith('n:')||id.startsWith('c:')?1:id.startsWith('d:')?c.r/(18*U):1.6);flyTo(V(c.x+16*U*k,(c.y||5)+22*U*k,c.z+30*U*k),V(c.x,c.y||0,c.z))}
+function jumpList(){const L=S.L,ds=L.D.filter(d=>d.n.length).map(d=>'d:'+d.key);return isCl()?['coord','masters',...ds.slice(0,6)]:['coord','masters','obj',...ds.slice(0,5)]}
+
+// ---------- tour ----------
+const TOURS={classic:()=>[
+ {t:`A ${fmt(S.nodes.filter(n=>n.active).length)}-node cluster`,cam:'home',b:`Every building is a node. Districts are availability zones (columns) × data tiers (rows): hot, warm, cold, frozen. Height is disk used, roof colour is load, streams are traffic: white bulk writes, lime replication between zones, blue searches. ${fmt(S.copies.length)} shard copies of ${fmt(S.ix.length)} indices live here.`},
+ {t:'Zones and tiers',sel:'d:hot:0',b:'Each data stream writes to one hot index at a time; ILM later moves it down the tiers. With allocation awareness on, a shard’s primary and replica always sit in different zones, so losing one zone never loses both copies.'},
+ {t:'The civic centre',sel:'coord',b:'Clients talk to coordinating nodes, which hold no data. Bulks go through ingest nodes for their pipeline, then to primaries. A search on logs-* is expanded, pruned and fanned out from here.'},
+ {t:'Master hill',sel:'masters',b:'One elected master changes the cluster state; everything else waits in its task queue. Each violet ring is one publication reaching every node. On a big cluster, state size and node count make each publication slower, so batching is what keeps it moving.'},
+ {t:'Inside a hot node',act:()=>{const n=S.nodes.find(x=>x.kind==='data'&&x.tier==='hot'&&x.up&&[...x.cs].some(c=>c.luc));if(n){sel='n:'+n.i;focus('n:'+n.i,.9)}traceIndex()},b:'Zoomed in, the roof shows one tile per shard copy. Dark teal tiles are primaries of write indices, with segment towers growing at each refresh and folding together in merges; the rest are read-only copies. A traced write is running: follow it in the panel.'},
+ {t:'Replication across zones',sel:'d:hot:1',b:'The primary forwards each op to its replica in another zone and acks once every in-sync copy has it. The lime streams between hot districts are that traffic. With awareness off, some shards keep both copies in one zone.'},
+ {t:'Search fan-out',sel:'cliR',act:()=>traceSearch(),b:'A search over logs-* expands to every backing index. Past 128 shards a can_match round trip prunes those whose time range can’t match; each node then runs at most 5 shard requests of the search at once, and the slowest node decides the latency.'},
+ {t:'ILM down the tiers',sel:'ilm',b:'Rollover at 50 GB per primary, then hot → warm → cold → frozen → delete. Every move is a relocation competing for the same recovery slots as a failed node. Frozen indices are searchable snapshots in the repository.'},
+ {t:'Losing a zone',sel:'masters',b:'A third of all copies disappear at once. Replicas elsewhere are promoted instantly, then thousands of replicas must be rebuilt, two at a time per node at 40 MB/s, while the master batches node-left and shard-started tasks.',btn:['Kill zone C',()=>{killZone(Math.min(2,S.cfg.zones-1));$('#tour').hidden=true;home()}]},
+ {t:'Try other sizes',cam:'home',b:'Switch presets under City size, or build a custom topology: zones, awareness, tier sizes, coordinating nodes, streams and primaries. The same mechanics run from 12 to 1,000 nodes.',btn:['See it stateless',()=>{setTopo('stateless',S.key in PRESETS.stateless?S.key:'n100');startTour()}]}],
+ stateless:()=>[
+ {t:'Same API, different machine',cam:'home',b:`Serverless runs Elasticsearch stateless: an indexing tier and a search tier per zone, with the object store between them as the source of truth. ${fmt(S.nodes.filter(n=>n.active).length)} nodes now; grey lots are where the autoscaler can add more.`},
+ {t:'Indexing tier',act:()=>{const n=S.nodes.find(x=>x.kind==='index'&&x.up&&x.active&&x.cs.size);if(n){sel='n:'+n.i;focus('n:'+n.i,.9)}traceIndex()},b:'Indexing shards are the only writable copy. Acks wait until the translog reaches the object store, uploads batched per node. A traced write is running.'},
+ {t:'The object store',sel:'obj',b:'Commits, translog and cluster state live here. Amber streams are translog uploads; grey-blue streams are search nodes reading what their cache misses.'},
+ {t:'Search tier',sel:'d:search:0',act:()=>traceSearch(),b:'Search shards never index. They open new commits and read through a block cache; height here is cache used.'},
+ {t:'Losing a zone',sel:'masters',b:'No replica to promote and no peer copy: lost indexing shards rebuild from the object store on surviving nodes, many at once, and the autoscaler refills capacity.',btn:['Kill zone C',()=>{killZone(Math.min(2,S.cfg.zones-1));$('#tour').hidden=true;home()}]},
+ {t:'Back to stateful',cam:'home',b:'Compare the same failure on the stateful city, where replicas are rebuilt by peer recovery.',btn:['See it stateful',()=>{setTopo('classic',S.key in PRESETS.classic?S.key:'n100');startTour()}]}]};
+function startTour(){S.tourL=TOURS[S.mode]();S.tour=0;$('#tour').hidden=false;goTour(0)}
+function goTour(i){const L=S.tourL;S.tour=Math.max(0,Math.min(L.length-1,i));const c=L[S.tour];$('#tT').textContent=c.t;$('#tB').innerHTML=c.b;$('#tN').textContent=(S.tour+1)+' / '+L.length;$('#tPrev').disabled=!S.tour;
+ $('#tNext').textContent=c.btn?c.btn[0]:(S.tour===L.length-1?'Finish':'Next');$('#tInsp').style.display=c.sel?'':'none';
+ if(c.sel){sel=c.sel;focus(c.sel)}else if(c.cam==='home')home();if(c.act)c.act()}
+$('#tNext').addEventListener('click',()=>{const L=S.tourL,c=L[S.tour];if(c.btn)c.btn[1]();else if(S.tour>=L.length-1)$('#tour').hidden=true;else goTour(S.tour+1)});
+$('#tPrev').addEventListener('click',()=>goTour(S.tour-1));$('#tX').addEventListener('click',()=>$('#tour').hidden=true);
+$('#tInsp').addEventListener('click',()=>{const c=S.tourL[S.tour];if(c.sel)select(c.sel)});
+
+// ---------- controls ----------
+const SPEEDS=[.1,.25,.5,1,2,3,5];
+function setSpeed(v){S.speed=v;$('#hSp').textContent=(v<1?String(v).replace('0.','.'):v)+'×'}
+function speedStep(d){const i=SPEEDS.findIndex(s=>s>=S.speed-1e-6);setSpeed(SPEEDS[Math.max(0,Math.min(SPEEDS.length-1,i+d))])}
+function togglePause(){S.paused=!S.paused;$('#bPause').textContent=S.paused?'Play':'Pause'}
+$('#mClassic').addEventListener('click',()=>{if(!isCl())setTopo('classic',S.key in PRESETS.classic?S.key:'demo')});
+$('#mStateless').addEventListener('click',()=>{if(isCl())setTopo('stateless',S.key in PRESETS.stateless?S.key:'demo')});
+$('#bPause').addEventListener('click',togglePause);$('#bSlow').addEventListener('click',()=>speedStep(-1));$('#bFast').addEventListener('click',()=>speedStep(1));
+$('#bTour').addEventListener('click',startTour);$('#bQuery').addEventListener('click',traceSearch);$('#bIndex').addEventListener('click',traceIndex);
+$('#bReset').addEventListener('click',()=>setTopo(S.mode,S.key,S.key==='custom'?S.cfg:null));
+$('#bHelp').addEventListener('click',()=>$('#help').hidden=false);$('#hX').addEventListener('click',()=>$('#help').hidden=true);$('#help').addEventListener('click',e=>{if(e.target.id==='help')$('#help').hidden=true});
+$('#bRail').addEventListener('click',()=>document.body.classList.toggle('railopen'));
+const ray=new THREE.Raycaster(),mv=new THREE.Vector2();let down=null;
+function pick(e){const r=renderer.domElement.getBoundingClientRect();mv.set((e.clientX-r.left)/r.width*2-1,-(e.clientY-r.top)/r.height*2+1);ray.setFromCamera(mv,camera);
+ const hits=ray.intersectObjects([tileMesh,...world.children],true);
+ for(const h of hits){const o=h.object;if(o===tileMesh&&h.instanceId<tileMesh.count){const c=VIS.tileMap[h.instanceId];if(c)return'c:'+c.id;continue}if(o.userData.pickB&&h.instanceId!=null){const n=VIS.B[h.instanceId];if(n)return'n:'+n.i}
+  let p=o;while(p&&!p.userData.pick)p=p.parent;if(p&&p.userData.pick)return p.userData.pick}return null}
+renderer.domElement.addEventListener('pointerdown',e=>{down=[e.clientX,e.clientY]});
+renderer.domElement.addEventListener('pointerup',e=>{if(!down)return;const d=Math.hypot(e.clientX-down[0],e.clientY-down[1]);down=null;if(d>6)return;const id=pick(e);if(id){select(id);document.body.classList.remove('railopen')}else if(view==='sel')closeInsp()});
+renderer.domElement.addEventListener('dblclick',e=>{const id=pick(e);if(id){select(id);focus(id)}});
+const keys=new Set(),MOVE=['w','a','s','d','arrowup','arrowdown','arrowleft','arrowright'];
+addEventListener('keydown',e=>{if(e.target.closest&&e.target.closest('input,select,textarea,summary'))return;const k=e.key.toLowerCase();
+ if(MOVE.includes(k)){keys.add(k);e.preventDefault();return}if((k==='enter'||k===' ')&&e.target.closest&&e.target.closest('button'))return;if(e.metaKey||e.ctrlKey||e.altKey)return;
+ const f={t:startTour,enter:traceSearch,i:traceIndex,k:togglePause,p:togglePause,',':()=>speedStep(-1),'.':()=>speedStep(1),l:()=>document.body.classList.toggle('nolab'),h:()=>home(),o:overview,m:()=>isCl()?setTopo('stateless',S.key in PRESETS.stateless?S.key:'demo'):setTopo('classic',S.key in PRESETS.classic?S.key:'demo'),r:()=>setTopo(S.mode,S.key,S.key==='custom'?S.cfg:null),'?':()=>{$('#help').hidden=!$('#help').hidden},escape:()=>{if(!$('#help').hidden)$('#help').hidden=true;else if(!$('#tour').hidden)$('#tour').hidden=true;else closeInsp()}}[k];
+ if(f){f();e.preventDefault();return}if(/^[1-8]$/.test(k)){const id=jumpList()[+k-1];if(id){sel=id;focus(id)}}});
+addEventListener('keyup',e=>keys.delete(e.key.toLowerCase()));addEventListener('blur',()=>keys.clear());
+function keysMove(dt){if(!keys.size)return;const fw=V(0,0,0);camera.getWorldDirection(fw);fw.y=0;fw.normalize();const rt=V(-fw.z,0,fw.x),d=V(0,0,0);
+ if(keys.has('w')||keys.has('arrowup'))d.add(fw);if(keys.has('s')||keys.has('arrowdown'))d.sub(fw);if(keys.has('d')||keys.has('arrowright'))d.add(rt);if(keys.has('a')||keys.has('arrowleft'))d.sub(rt);
+ if(!d.lengthSq())return;d.normalize().multiplyScalar(dt*Math.max(25,camera.position.distanceTo(controls.target)*.7));camera.position.add(d);controls.target.add(d);camA=null}
+controls.addEventListener('start',()=>{camA=null});
+
+// ---------- the clock ----------
+function every(p,k,fn,dt){S.tk[k]=(S.tk[k]||0)+dt;if(S.tk[k]>=p){S.tk[k]=0;fn()}}
+function agg(dt){computeLoad(dt);lucTick(dt);recTick(dt);every(1,'d',diskTick,dt);every(1,'i',ilmTick,dt);every(2,'u',autoTick,dt);every(.5,'f',computeFlows,dt);every(6,'c',compact,dt);sampledPods(dt)}
+function step(dt){S.t+=dt;tripsTick(dt);
+ if(S.timers.length){const due=S.timers.filter(t=>t.at<=S.t);if(due.length){S.timers=S.timers.filter(t=>t.at>S.t);due.forEach(t=>t.fn())}}
+ if(S.detect.length){const due=S.detect.filter(d=>d.at<=S.t);if(due.length){S.detect=S.detect.filter(d=>d.at>S.t);due.forEach(d=>{const n=S.nodes[d.i];if(!n.up)enqueue('node-left',()=>nodeLeft(n))})}}
+ election();masterTick(dt);S.acc+=dt;while(S.acc>=.25){S.acc-=.25;agg(.25)}}
+
+// ---------- HUD and live readouts ----------
+const bars=rows=>`<div class="bars">${rows.map(([k,v,t])=>`<span>${k}</span><i><b style="width:${Math.min(100,Math.max(0,v)*100).toFixed(1)}%;${v>.95?'background:var(--r)':v>.8?'background:#e2a800':''}"></b></i><span>${t}</span>`).join('')}</div>`;
+function census(){let ua=0,uaP=0,ini=0,rel=0,red=0,dl=0,alive=0,nf=0,mxd=0;const N=S.nodes;
+ for(const c of S.copies){if(c.dead)continue;alive++;if(c.ix.tier!=='frozen')nf++;if(c.st===ST.U){ua++;if(c.p&&c.kind!=='search'){if(!(c.fresh&&S.t-c.ix.born<3)){uaP++;red++}}if(!c.p&&c.until>S.t){dl++;mxd=Math.max(mxd,c.until-S.t)}}else if(c.st===ST.I)ini++;else if(c.st===ST.R)rel++}
+ return{ua,uaP,ini,rel,red,dl,mxd,alive,nf}}
+let lastUI=0,lastLogV=-1,lastS=null,C={};
+function uiTick(now){if(now-lastUI<300&&!dirty)return;lastUI=now;dirty=false;const m=S.m;C=census();
+ const h=S.master<0?'red':C.red?'red':(C.ua||C.ini)?'yellow':'green';const he=$('#health');he.dataset.h=h;he.querySelector('b').textContent=S.master<0?'no master':h;
+ const bl=S.ix.filter(x=>x.blocked&&!x.dead).length;he.querySelector('em').textContent=C.uaP?`${fmt(C.uaP)} primaries down`:C.ua?`${fmt(C.ua)} unassigned`:bl?`${bl} read-only`:'';
+ $('#hN').textContent=fmt(S.nodes.filter(n=>n.active&&n.up).length);$('#hC').textContent=fmt(C.alive);$('#hW').textContent=kfmt(m.ack);$('#hS').textContent=fmt(m.sOK);
+ $('#hL').textContent=m.bad400?'400':m.p99?Math.round(m.p99)+' ms':'–';$('#hR').textContent=(m.rej||0).toFixed(m.rej<10?1:0);$('#hRec').textContent=fmt(C.ini+C.rel);$('#hQ').textContent=fmt(S.q.length);$('#hT').textContent=clock(S.t);
+ for(const L of VIS.labels){if(!L.id)continue;let s='';
+  if(L.id.startsWith('d:')){const d=S.L.D.find(x=>'d:'+x.key===L.id);if(d){const st=nodeStats(d.n);s=`${st.up}/${st.all} up · ${d.g==='search'?'busiest '+pct(st.su):'disk '+pct(st.dk)}${st.rec?' · '+st.rec+' recovering':''}`}}
+  else if(L.id.startsWith('n:')){const n=S.nodes[+L.id.slice(2)];s=n?(n.up?`${n.cs.size} shards · ${n.kind==='search'?'cache '+pct(n.cache/n.cacheCap):'disk '+pct(n.disk)}`:'DOWN'):''}
+  else if(L.id==='masters')s=(S.master>=0?S.nodes[S.master].name:'no master')+` · ${fmt(S.q.length)} queued`;
+  else if(L.id==='coord')s=isCl()?`heap ${pct(m.cHeap)}`:`${kfmt(m.R)} docs/s in`;else if(L.id==='cliW')s=kfmt(m.R)+' docs/s';else if(L.id==='cliR')s=fmt(m.Q)+' searches/s';
+  else if(L.id==='obj')s=`hit ratio ${pct(m.hit)}`;else if(L.id==='ilm')s=`${fmt(S.rolls||0)} rollovers`;else if(L.id==='repo')s=`${fmt(S.ix.filter(x=>!x.dead&&x.tier==='frozen').length)} mounted`;else if(L.id==='ingest')s=kfmt(m.R)+' docs/s';
+  if(L.sm.textContent!==s)L.sm.textContent=s;if(L.id.startsWith('d:')){const d=S.L.D.find(x=>'d:'+x.key===L.id);L.el.classList.toggle('down',!!d&&d.n.length>0&&d.n.every(n=>!n.up||!n.active))}}
+ const zz=$('#lz');if(zz){const rate=m.recGBs,left=[...S.rec].reduce((a,c)=>a+Math.max(0,c.rb),0)+S.ua.filter(c=>!c.p).reduce((a,c)=>a+c.ix.sz[c.sh],0);
+  zz.innerHTML=`<div>health <b>${h}</b> · unassigned ${fmt(C.ua)}${C.uaP?` (<b>${fmt(C.uaP)} primaries</b>)`:''} · recovering ${fmt(C.ini)}</div>`+(C.dl?`<div>${fmt(C.dl)} replicas in delayed allocation, ${Math.ceil(C.mxd)} s left</div>`:'')+(C.ini||C.ua?`<div>recovery ${rate.toFixed(1)} GB/s modelled · ~${gb(left)} to copy${rate>0?` · ETA ${clock(left/rate)}`:''}</div>`:'')+`<div>master queue ${fmt(S.q.length)} · last publication ${S.pubDur.toFixed(2)} s</div>`}
+ const ls=$('#ls');if(ls){const P=poolsG()[isCl()?'hot':'index']||[];const up=P.filter(n=>n.up&&n.active),over=up.filter(n=>n.wu>1).length,hi=up.filter(n=>n.wu>.8).length,thr=up.filter(n=>n.throttle).length;
+  ls.innerHTML=bars([['offered',m.R/S.cfg.rate/3,kfmt(m.R)+' docs/s'],['acked',m.ack/S.cfg.rate/3,kfmt(m.ack)+' docs/s']])+`<div>${isCl()?'hot':'indexing'} nodes over capacity <b>${over}</b> of ${up.length} · above 80% ${hi}${thr?` · throttled ${thr}`:''}</div><div>429s ${m.rejW.toFixed(1)} bulks/s${isCl()?'':` · autoscaler ${S.autoI}/3`}</div>`}
+ const lf=$('#lf');if(lf)lf.innerHTML=`<div>targeted <b>${fmt(m.targeted)}</b> shards · can_match skipped ${fmt(m.skipped)} · queried <b>${fmt(m.queried)}</b></div><div>p50 ${Math.round(m.p50)} ms · p99 <b>${m.bad400?'400 error':Math.round(m.p99)+' ms'}</b> · ~${m.waves} wave${m.waves>1?'s':''} per node</div>`+bars([['coord heap',m.cHeap,pct(m.cHeap)]])+(m.breaker?`<div><b>parent breaker trips on ${pct(m.breaker)} of searches</b></div>`:'');
+ const lo=$('#lo');if(lo){const nf=S.nodes.filter(x=>x.kind==='data'&&x.tier!=='frozen'&&x.up).length,lim=K.maxShards*nf,ct=S.q.filter(t=>t.type==='create-index').length;
+  lo.innerHTML=bars([['shards',C.nf/Math.max(1,lim),`${kfmt(C.nf)} / ${kfmt(lim)}`],['state',Math.min(1,S.stateMB/400),S.stateMB.toFixed(0)+' MB']])+`<div>tenant indices ${fmt(S.tStream?S.tStream.list.filter(x=>!x.dead).length:0)} · creations queued <b>${fmt(ct)}</b> · publication ${S.pubDur.toFixed(2)} s</div>`}
+ const ld=$('#ld');if(ld){const d=S.nodes.filter(n=>n.kind==='data'&&n.up&&n.tier!=='frozen');const a=d.filter(n=>n.disk>=K.low).length,b=d.filter(n=>n.disk>=K.high).length,c=d.filter(n=>n.disk>=K.flood).length,f=S.nodes[S.fillNode];
+  ld.innerHTML=(f?bars([[f.name,f.disk,pct(f.disk)]]):'')+`<div>nodes ≥85% ${a} · ≥90% ${b} · ≥95% <b>${c}</b> · read-only indices <b>${bl}</b></div><div>tier moves waiting ${fmt(S.misplaced.size)} · moving now ${fmt([...S.rec].filter(c=>c.rt==='ilm').length)}</div>`}
+ const lc=$('#lc');if(lc){const sr=S.nodes.filter(n=>n.kind==='search'&&n.active&&n.up);lc.innerHTML=bars([['hit ratio',m.hit,pct(m.hit)]])+`<div>search nodes ${sr.length} · object-store reads ${fmt(m.gets)}/s · p99 ${Math.round(m.p99)} ms · autoscaler ${S.autoS}/3</div>`}
+ if(!$('#insp').hidden)renderInsp();if(now%3<1)topoSum();
+ if(S.logV!==lastLogV||S!==lastS){lastLogV=S.logV;lastS=S;const lg=$('#log'),stick=lg.scrollTop+lg.clientHeight>=lg.scrollHeight-8;lg.innerHTML='';for(const e of S.log.slice(-60)){const d=document.createElement('div');d.className=e.cls;const t=document.createElement('time');t.textContent=clock(e.t);d.append(t,e.msg);d.title=e.msg;lg.appendChild(d)}if(stick)lg.scrollTop=lg.scrollHeight;const L=S.log[S.log.length-1];$('#toast').textContent=L?clock(L.t)+'  '+L.msg:''}}
+
+// ---------- loop ----------
+function resize(){const w=stage.clientWidth,h=stage.clientHeight;renderer.setSize(w,h,false);camera.aspect=w/Math.max(1,h);camera.fov=camera.aspect<.8?60:camera.aspect<1.2?50:40;camera.updateProjectionMatrix();document.documentElement.style.setProperty('--bh',($('#bar').getBoundingClientRect().bottom+6)+'px')}
+const ro=new ResizeObserver(resize);ro.observe(stage);
+let last=performance.now(),booted=false,lastN=0,lastD=0;
+function frame(now){requestAnimationFrame(frame);const rdt=Math.min(.1,(now-last)/1000);last=now;
+ if(!S.paused){let sdt=rdt*S.speed;while(sdt>1e-6){const d=Math.min(.05,sdt);step(d);sdt-=d}}
+ keysMove(rdt);if(camA){camA.k=Math.min(1,camA.k+rdt/camA.d);const e=camA.k<.5?2*camA.k*camA.k:1-Math.pow(-2*camA.k+2,2)/2;camera.position.lerpVectors(camA.p0,camA.p1,e);controls.target.lerpVectors(camA.t0,camA.t1,e);if(camA.k>=1)camA=null}
+ controls.update();if(now-lastN>90){lastN=now;updateNodes()}if(now-lastD>280){lastD=now;pickDetail();updateDetail()}
+ drawPods();drawFlows();drawMisc();renderer.render(scene,camera);labelsUpdate();uiTick(now);
+ if(!booted){booted=true;$('#boot').classList.add('off')}}
+S=null;fresh('classic','n100');buildCity();renderTopo();renderScen();syncKnobs();resize();requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
