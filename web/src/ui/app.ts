@@ -52,3 +52,18 @@ export async function decodeSpec(s: string): Promise<Spec> {
   const raw = kind === 'z' ? await pipe(body, new DecompressionStream('deflate-raw')) : body;
   return JSON.parse(new TextDecoder().decode(raw));
 }
+
+/** Where share links point: this page when it is the public site or a local build, otherwise the public site. */
+export function shareBase() { const h = location.hostname; return h.endsWith('github.io') || h === 'localhost' || h === '127.0.0.1' || location.protocol === 'file:' ? location.href.split('#')[0] : 'https://dnss1992.github.io/shardcity/' }
+let dl: any = null; try { (window as any).claude?.use?.('downloads')?.then((x: any) => (dl = x), () => {}) } catch { /* not in the artifact viewer */ }
+/** Offer a file: through the viewer's downloads capability when the page runs as an artifact, else a plain link. */
+export async function saveFile(filename: string, text: string, type = 'application/json') {
+  if (dl) { await dl.save({ filename, data: text }); return }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type })); a.download = filename; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
+/** Copy to the clipboard, or show the text ready to copy where the clipboard is not allowed. */
+export async function copyText(app: App, text: string, done: string) {
+  try { await navigator.clipboard.writeText(text); app.toast(done); return } catch { /* sandboxed or denied */ }
+  let box = document.getElementById('copyBox'); if (!box) { box = document.createElement('div'); box.id = 'copyBox'; box.className = 'pn'; box.innerHTML = '<label>Copy this link<input class="inp" readonly></label><button class="btn sm" type="button">Done</button>'; document.getElementById('app')!.appendChild(box); box.querySelector('button')!.addEventListener('click', () => (box!.hidden = true)) }
+  box.hidden = false; const i = box.querySelector('input')!; i.value = text; i.focus(); i.select();
+}

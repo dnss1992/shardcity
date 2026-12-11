@@ -1,7 +1,7 @@
 import './style.css';
 import { City } from './render/city';
 import { traceIndex, traceSearch } from './render/trace';
-import { App, decodeSpec, encodeSpec } from './ui/app';
+import { App, decodeSpec, encodeSpec, shareBase, copyText } from './ui/app';
 import { PRESETS, DEFAULT_PRESET } from './engine/presets';
 import { hud } from './ui/hud';
 import { renderInspector, bindInspector } from './ui/inspector';
@@ -44,7 +44,7 @@ $('#kPreset').addEventListener('change', (e) => { const v = (e.target as HTMLSel
 for (const id of ['#bBuild', '#bBuild2']) $(id).addEventListener('click', () => { if (!builderDirty(app)) resetBuilder(app); openSheet('build') });
 $('#bDiag').addEventListener('click', () => openSheet('diag')); $('#bDev').addEventListener('click', () => openSheet('dev'));
 $('#bRestart').addEventListener('click', () => { app.restart(); app.toast('Restarted from the design: clock, faults and load changes reset') });
-$('#bShare').addEventListener('click', async () => { const url = location.href.split('#')[0] + (app.key in PRESETS ? '#preset=' + app.key : '#spec=' + (await encodeSpec(app.spec))); try { await navigator.clipboard.writeText(url); app.toast('Link copied') } catch { prompt('Copy this link', url) } });
+$('#bShare').addEventListener('click', async () => copyText(app, shareBase() + (app.key in PRESETS ? '#preset=' + app.key : '#spec=' + (await encodeSpec(app.spec))), 'Link copied'));
 $('#bQuery').addEventListener('click', H.traceSearch); $('#bIndex').addEventListener('click', H.traceIndex);
 $('#bPause').addEventListener('click', () => { app.paused = !app.paused; hud(app) }); $('#bSlow').addEventListener('click', () => app.setSpeed(app.speedIdx() - 1)); $('#bFast').addEventListener('click', () => app.setSpeed(app.speedIdx() + 1));
 $('#bRail').addEventListener('click', () => document.body.classList.toggle('railopen'));

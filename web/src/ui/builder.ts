@@ -1,6 +1,6 @@
 // Cluster builder: the whole design as one document, editable as forms or JSON, validated as you type.
 import type { App } from './app';
-import { encodeSpec } from './app';
+import { encodeSpec, shareBase, saveFile, copyText } from './app';
 import type { Spec, NodePool, Role, Policy } from '../engine/types';
 import { PRESETS, newPool, newTemplate, POLICIES } from '../engine/presets';
 import { SETTINGS, SETTING_BY_KEY, coerce } from '../engine/settings';
@@ -131,10 +131,10 @@ export function bindBuilder(app: App, root: HTMLElement, onApplied: () => void) 
       case 'bApply': { if (jsonErr) return; const seed = Math.max(1, Math.round(+($('#bSeed') as HTMLInputElement).value) || 1); const r = app.load(clone(d), 'custom', seed); if (!r.ok) { refreshVal(); app.toast('Not built: fix the errors listed in red.'); return } sChanged = false; app.toast(`Built ${d.name}`); onApplied(); return }
       case 'bRevert': resetBuilder(app); rerender(app, root); return;
       case 'bLive': { let ok = 0; const msgs: string[] = []; for (const s of SETTINGS) { const nv = d.settings[s.key] ?? s.def, ov = app.E.spec.settings[s.key] ?? s.def; if (String(nv) === String(ov)) continue; const r = setSetting(app.E, s.key, nv); if (r.ok) { ok++; app.spec.settings[s.key] = nv } else msgs.push(r.msg) } sChanged = false; app.toast(`${ok} dynamic setting${ok === 1 ? '' : 's'} applied live${msgs.length ? `; ${msgs.length} static setting${msgs.length > 1 ? 's need' : ' needs'} a restart (Build this cluster)` : ''}`); rerender(app, root); return }
-      case 'bSave': { const n = prompt('Save this design as', d.name); if (n) { app.save(n.trim(), clone(d)); app.toast(`Saved “${n.trim()}” in this browser`); rerender(app, root) } return }
-      case 'bExport': { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(d, null, 2)], { type: 'application/json' })); a.download = (d.name || 'cluster').replace(/[^\w.-]+/g, '-') + '.shardcity.json'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000); return }
+      case 'bSave': { const n = (d.name || 'my cluster').trim(); const ok = app.save(n, clone(d)); app.toast(ok ? `Saved “${n}” in this browser (rename it in the Name field to keep several)` : 'This browser would not store it; use Export JSON instead.'); rerender(app, root); return }
+      case 'bExport': { try { await saveFile((d.name || 'cluster').replace(/[^\w.-]+/g, '-') + '.shardcity.json', JSON.stringify(d, null, 2)) } catch { app.toast('The download was declined.') } return }
       case 'bImport': ($('#bFile') as HTMLInputElement).click(); return;
-      case 'bLink': { const url = location.href.split('#')[0] + '#spec=' + (await encodeSpec(d)); try { await navigator.clipboard.writeText(url); app.toast('Share link copied: it holds the whole design') } catch { prompt('Copy this link', url) } return }
+      case 'bLink': { await copyText(app, shareBase() + '#spec=' + (await encodeSpec(d)), 'Share link copied: it holds the whole design'); return }
     }
   });
 }

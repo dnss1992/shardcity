@@ -219,3 +219,4 @@ pre.cat{margin:0;background:#fff;border:1px solid var(--line);border-radius:8px;
 @media (min-width:761px){#bar{flex-wrap:nowrap}.hud{flex-wrap:nowrap;overflow:hidden}}
 @media (max-width:1400px){.kv.opt{display:none}}
 @media (min-width:761px){#toast.show{display:block;position:absolute;left:50%;transform:translateX(-50%);bottom:122px;padding:7px 14px;font-size:14px;z-index:9;max-width:min(640px,60%)}}
+#copyBox{position:absolute;left:50%;top:90px;transform:translateX(-50%);z-index:45;padding:10px;display:flex;gap:8px;align-items:end;width:min(640px,calc(100% - 20px))}#copyBox[hidden]{display:none}#copyBox label{flex:1;display:grid;gap:3px;font-size:13px;color:var(--mut)}
