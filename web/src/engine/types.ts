@@ -71,7 +71,7 @@ export interface Node {
   up: boolean; left: boolean; active: boolean; cs: Set<Copy>;
   capW: number; capS: number; cap: number; heapGB: number; pageCacheGB: number; svcMul: number; cacheCap: number;
   wl: number; sl: number; wu: number; su: number; heap: number; used: number; extra: number; inGB: number; disk: number;
-  recIn: number; recPrim: number; recOut: number; throttle: boolean; cold: number; hit: number; sms: number; ws: number;
+  recIn: number; recPrim: number; mc: number; recOut: number; throttle: boolean; cold: number; hit: number; sms: number; ws: number;
   gc: number; slow: number; partitioned: boolean; certExpired: boolean; excluded: boolean; version: number; rej: number;
   x: number; z: number; w: number; d: number; h: number; riseAt: number; downAt: number;
 }

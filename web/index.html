@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Shard City</title>
+<meta name="description" content="An explorable 3D model of Elasticsearch internals. Design any cluster, from 3 to 1,600 nodes, stateful or Serverless, then break it: lose zones, fill disks, overshard, flood it with load. Diagnose with _cat and allocation explain, or drive it from a Dev Tools console.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@600;800&family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+</head>
+<body>
+<div id="app">
+<div id="stage" aria-label="3D model of an Elasticsearch cluster as a city"></div>
+<div id="labels"></div>
+<div id="boot"><div><h1>Shard City</h1><p>Laying out the districts…</p></div></div>
+
+<header id="bar" class="pn">
+ <div class="brand"><b>Shard City</b><span id="specName">Elasticsearch, as a working city</span></div>
+ <div class="hud">
+  <div class="health" id="hHealth" data-h="green"><i></i><span>green</span><em id="hHealthWhy"></em></div>
+  <div class="kv"><small>Ingest acked</small><b id="hAck">–</b></div>
+  <div class="kv"><small>Rejected</small><b id="hRej">–</b></div>
+  <div class="kv"><small>Search p99</small><b id="hP99">–</b></div>
+  <div class="kv opt"><small>Unassigned</small><b id="hUa">–</b></div>
+  <div class="kv opt"><small>Recoveries</small><b id="hRec">–</b></div>
+  <div class="kv opt2"><small>Master queue</small><b id="hQ">–</b></div>
+  <div class="kv opt2"><small>Cluster state</small><b id="hCs">–</b></div>
+ </div>
+ <div class="clock"><button class="btn sm" id="bPause" type="button">Pause</button><button class="btn sm" id="bSlow" type="button" aria-label="Slower">−</button><b id="hSp" title="Cluster seconds per real second">5×</b><button class="btn sm" id="bFast" type="button" aria-label="Faster">+</button><b id="hT">00:00</b></div>
+ <div class="row top">
+  <button class="btn" id="bBuild" type="button">Build</button><button class="btn" id="bDiag" type="button">Diagnose</button><button class="btn" id="bDev" type="button">Dev Tools</button>
+  <button class="btn mob" id="bRail" type="button">Controls</button><button class="btn" id="bHelp" type="button" aria-label="Keys and legend">Keys</button>
+ </div>
+</header>
+
+<aside id="rail" class="pn" aria-label="Controls">
+ <section><h2>Explore</h2><div class="row"><button class="btn pri" id="bTour" type="button">Start the tour</button><button class="btn" id="bQuery" type="button">Trace a search</button><button class="btn" id="bIndex" type="button">Trace an index op</button><button class="btn" id="bHome" type="button">Home view</button></div></section>
+ <section><h2>Cluster</h2>
+  <div class="knob"><label for="kPreset">Load a design</label><select id="kPreset"></select></div>
+  <div class="sum" id="topoSum"></div>
+  <div class="row"><button class="btn pri" id="bBuild2" type="button">Edit this cluster</button><button class="btn" id="bRestart" type="button">Restart</button><button class="btn" id="bShare" type="button">Copy link</button></div>
+ </section>
+ <section><h2>Break things</h2><div id="breaks"></div></section>
+ <section><h2>Select many</h2>
+  <div class="knob"><label for="kSel">Nodes matching</label><input id="kSel" class="inp" placeholder="tier:hot zone:b   pool:hot   name:hot-a-*   down" autocomplete="off" spellcheck="false"></div>
+  <div class="sum" id="selSum">Type a filter, then act on every node it matches.</div>
+  <div class="row" id="selAct"></div>
+ </section>
+ <section><h2>Load</h2><div id="loadKnobs"></div></section>
+ <section><h2>View</h2>
+  <div class="knob"><label for="kHeat">Roof colour shows</label><select id="kHeat"><option value="load">load (write or search, higher)</option><option value="write">write load</option><option value="search">search load</option><option value="disk">disk used</option><option value="shards">shard copies</option><option value="heap">heap</option><option value="rec">recoveries</option></select></div>
+  <div class="ramp"></div><div class="rampl"><span>low</span><span>high</span></div>
+  <div class="row" style="margin-top:8px"><button class="btn sm" id="bLabels" type="button">Hide labels</button><button class="btn sm" id="bTop" type="button">Top-down</button></div>
+ </section>
+ <section><h2>Traffic</h2><div class="legend" id="legend"></div></section>
+</aside>
+
+<aside id="insp" class="pn" hidden aria-live="polite"><button class="btn sm x" id="bClose" type="button" aria-label="Close">Close</button><div id="ib"></div></aside>
+
+<section id="sheet" class="pn" hidden aria-label="Workbench">
+ <header class="sheethead"><nav class="tabs" role="tablist" id="sheetTabs"><button type="button" data-tab="build">Build</button><button type="button" data-tab="diag">Diagnose</button><button type="button" data-tab="dev">Dev Tools</button></nav><button class="btn sm" id="bSheetX" type="button">Close</button></header>
+ <div id="sheetBody"></div>
+</section>
+
+<div id="log" class="pn" aria-label="Event log"></div>
+<div id="toast" class="pn"></div>
+<div id="tour" class="pn" hidden><h3 id="tT"></h3><p id="tB"></p><div class="row"><span class="n" id="tN"></span><button class="btn sm" id="tInsp" type="button">Inspect</button><button class="btn sm" id="tPrev" type="button">Back</button><button class="btn sm pri" id="tNext" type="button">Next</button><button class="btn sm" id="tX" type="button">Close</button></div></div>
+<div id="ctx" class="pn" hidden role="menu"></div>
+<div id="pal" hidden><div class="pn" role="dialog" aria-label="Command palette"><input id="palIn" class="inp" placeholder="Type a command: kill zone, trace, preset 1000, _cat/shards, select tier:hot…" autocomplete="off" spellcheck="false"><div id="palList" role="listbox"></div></div></div>
+<div id="help" hidden><div class="pn" role="dialog" aria-label="Keys and legend">
+ <h2>Keys and legend</h2>
+ <div class="cols">
+  <div><kbd>drag</kbd>pan · <kbd>right-drag</kbd> or <kbd>Shift</kbd>+drag orbit</div><div><kbd>wheel</kbd>zoom · touch: pinch and twist</div>
+  <div><kbd>W A S D</kbd> or arrows move</div><div><kbd>H</kbd>home · <kbd>O</kbd>top-down</div>
+  <div><kbd>1</kbd>–<kbd>9</kbd> jump to a district</div><div><kbd>double-click</kbd> fly to what you clicked</div>
+  <div><kbd>right-click</kbd> break what you pointed at</div><div><kbd>/</kbd> or <kbd>Ctrl</kbd>+<kbd>K</kbd> command palette</div>
+  <div><kbd>T</kbd>tour · <kbd>Enter</kbd>trace a search</div><div><kbd>I</kbd>trace an index op</div>
+  <div><kbd>K</kbd>/<kbd>P</kbd> pause · <kbd>,</kbd> <kbd>.</kbd> speed</div><div><kbd>B</kbd>build · <kbd>G</kbd>diagnose · <kbd>C</kbd>console</div>
+  <div><kbd>L</kbd>labels</div><div><kbd>?</kbd>this panel · <kbd>Esc</kbd>close</div>
+ </div>
+ <h3>What you are looking at</h3>
+ <p>Buildings are data nodes: height is disk used (cache for search nodes), roof colour is the measure chosen under View, the band is the tier, orange bands are recovering. Domes are coordinating nodes, the orange-roofed sheds are ingest nodes, towers on the hill are dedicated masters. Grey lots are Serverless capacity the autoscaler can still use.</p>
+ <div class="legend" id="legend2"></div>
+ <h3>How much to trust it</h3>
+ <p>Mechanisms, settings, defaults and API shapes follow Elasticsearch 8.x/9.x. Capacities are illustrative unless you give a node pool calibration numbers from your own benchmarks; then that pool’s results are labelled calibrated. This is a model running in your browser, not Elasticsearch.</p>
+ <div class="row" style="margin-top:10px"><button class="btn pri" id="hX" type="button">Back to the city</button></div>
+</div></div>
+</div>
+<script type="module" src="./src/main.ts"></script>
+</body>
+</html>

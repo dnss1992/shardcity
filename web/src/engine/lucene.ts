@@ -18,7 +18,8 @@ export function lucTick(E: Engine, dt: number) {
       if (L.buf > 1e-7) { const parts = Math.min(k, 3); for (let i = 0; i < parts; i++) L.segs.push(L.buf / parts); L.buf = 0; L.refreshes += k; L.refSeq = L.seq; if (E.spec.mode === 'serverless') L.tlog = 0 }
     }
     if (E.spec.mode === 'stateful' && L.tlog >= cfg.flushGB) { L.tlog = 0; L.flushes++ }
-    let b = budget.has(c.n) ? budget.get(c.n)! : .25 * dt / (n.svcMul * n.slow);
+    // merge I/O credit per node accrues with time (so a large merge can happen once enough has built up) and is capped
+    let b = budget.has(c.n) ? budget.get(c.n)! : (n.mc = Math.min(cfg.maxSegGB * 1.2, n.mc + .25 * dt / (n.svcMul * n.slow)));
     const half = cfg.maxSegGB / 2; let merges = 0;
     while (merges < 6) {
       let small = 0; for (const s of L.segs) if (s < half) small++;
@@ -26,7 +27,7 @@ export function lucTick(E: Engine, dt: number) {
       L.segs.sort((a, x) => a - x); let sum = 0, k = 0; while (k < L.segs.length && k < cfg.segTier && L.segs[k] < half && sum + L.segs[k] <= cfg.maxSegGB) { sum += L.segs[k]; k++ }
       if (k < 2 || sum > b) break; b -= sum; L.segs = L.segs.slice(k); L.segs.push(sum * .97); L.merging = 1.5; merges++;
     }
-    budget.set(c.n, b); if (L.merging > 0) L.merging -= dt;
+    budget.set(c.n, b); n.mc = b; if (L.merging > 0) L.merging -= dt;
     let small = 0; for (const s of L.segs) if (s < half) small++; if (small >= cfg.segTier * 2.2) behind.add(c.n);
     if (L.segs.length > 80) L.segs.splice(0, L.segs.length - 80);
   }

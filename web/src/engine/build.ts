@@ -21,7 +21,7 @@ export function makeNode(E: Engine, pool: NodePool, pi: number, k: number, zone:
     capW: data ? (pool.calib?.writeDocsPerSec || hw.cores * 2500 * DISK_MUL[hw.disk]) : 0,
     capS: data ? (pool.calib?.searchShardReqPerSec || hw.cores * (PER_CORE[group!] || 60)) : 0,
     cap: hw.diskGB, heapGB: hw.heapGB, pageCacheGB: Math.max(1, hw.ramGB - hw.heapGB), svcMul: SVC_MUL[hw.disk], cacheCap: 0,
-    wl: 0, sl: 0, wu: 0, su: 0, heap: .3, used: 0, extra: 0, inGB: 0, disk: 0, recIn: 0, recPrim: 0, recOut: 0, throttle: false, cold: 0, hit: 1, sms: 0, ws: 0,
+    wl: 0, sl: 0, wu: 0, su: 0, heap: .3, used: 0, extra: 0, inGB: 0, disk: 0, recIn: 0, recPrim: 0, mc: 0, recOut: 0, throttle: false, cold: 0, hit: 1, sms: 0, ws: 0,
     gc: 0, slow: 1, partitioned: false, certExpired: false, excluded: false, version: verNum(pool.version), rej: 0,
     x: 0, z: 0, w: 0, d: 0, h: 0, riseAt: -1e9, downAt: 0,
   };
